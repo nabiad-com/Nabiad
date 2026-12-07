@@ -4628,7 +4628,7 @@ async function vAdmin(v) {
       <section class="card adm-setup-links"><div class="adm-setup-head"><h3>${ico("link")} ${bi("দ্রুত লিংক", "Quick links")}</h3></div><div class="qlinks adm-ql">
         <a href="#/books"><span>${ico("book")}</span><b>${bi("চেক বই", "Cheque Books")}</b><small>${bi("চেক বই ও পাতা", "Books and leaves")}</small></a>
         <a href="#/settings"><span>${ico("gear")}</span><b>${bi("সেটিংস", "Settings")}</b><small>${bi("আপনার পছন্দ", "Your preferences")}</small></a>
-        <a href="https://supabase.com/dashboard/project/mtzxcwuojiajsanearsz" target="_blank" rel="noopener"><span>${ico("bank")}</span><b>Supabase ↗</b><small>${bi("ডাটাবেস ড্যাশবোর্ড", "Database dashboard")}</small></a>
+        <a href="https://supabase.com/dashboard/project/qllipgerovlypjokfvpx" target="_blank" rel="noopener"><span>${ico("bank")}</span><b>Supabase ↗</b><small>${bi("ডাটাবেস ড্যাশবোর্ড", "Database dashboard")}</small></a>
         <a href="https://github.com/nabiad-com/Nabiad" target="_blank" rel="noopener"><span>${ico("copyt")}</span><b>GitHub ↗</b><small>${bi("সোর্স কোড ও রিলিজ", "Source code and releases")}</small></a></div></section></div>`;
       const health = $("#adm-health",out), offline = $("#adm-offline",out), recheck = $("#adm-recheck",out);
       const row = (ok, l, sub) => `<div class="hc ${ok ? "ok" : "no"}"><i>${ok ? "✓" : "✗"}</i><div><b>${l}</b>${sub ? `<div class="mut xs">${sub}</div>` : ""}</div></div>`;
