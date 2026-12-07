@@ -201,7 +201,7 @@ class Window(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"NABIAD DATA BRIDGE {APP_VERSION}")
+        self.setWindowTitle(f"NABIAD COO DATA BRIDGE {APP_VERSION}")
         self.setWindowIcon(QIcon(logo_pixmap(128)))
         self.setMinimumSize(1000, 660)
         self.ui = self._load_ui()
@@ -595,7 +595,7 @@ class Window(QMainWindow):
             row = QHBoxLayout(); row.setSpacing(K.SP["md"])
             row.addWidget(button(t("b.backup"), "", self.backup_cfg)); row.addWidget(button(t("b.restore"), "", self.restore_cfg))
             row.addWidget(button(t("b.tour"), "", self.start_tour)); row.addStretch(); v.addLayout(row)
-            about = QLabel(f"NABIAD DATA BRIDGE v{APP_VERSION}\n{HERE}"); about.setObjectName("caption"); about.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(about)
+            about = QLabel(f"NABIAD COO DATA BRIDGE v{APP_VERSION}\n{HERE}"); about.setObjectName("caption"); about.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(about)
             v.addStretch()
             self.s_theme.setCurrentText({"dark": "Dark", "light": "Light", "system": "System"}.get(self.ui.get("theme", "dark"), "Dark"))
             self.s_lang.setCurrentIndex(1 if K.LANG == "bn" else 0)
@@ -660,7 +660,7 @@ class Window(QMainWindow):
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(QIcon(logo_pixmap(64)), self)
-            m = QMenu(); a = QAction("NABIAD DATA BRIDGE", self); a.triggered.connect(self.show_normal); m.addAction(a)
+            m = QMenu(); a = QAction("NABIAD COO DATA BRIDGE", self); a.triggered.connect(self.show_normal); m.addAction(a)
             q = QAction("Quit", self); q.triggered.connect(self.quit_app); m.addAction(q)
             self.tray.setContextMenu(m); self.tray.activated.connect(lambda r: self.show_normal() if r == QSystemTrayIcon.Trigger else None)
             self.tray.show()
@@ -696,20 +696,20 @@ class Window(QMainWindow):
                 e.ignore()
                 return
             if self.job and self.job.isRunning():
-                if QMessageBox.question(self, "NABIAD DATA BRIDGE", "A sync is running. Stop it after the current batch and close?") != QMessageBox.Yes:
+                if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", "A sync is running. Stop it after the current batch and close?") != QMessageBox.Yes:
                     e.ignore(); self._really_quit = False; return
                 self.job.request_stop(); self.job.wait(60000)
             e.accept(); QApplication.quit()
         else:
             e.ignore(); self.hide()
-            self.tray.showMessage("NABIAD DATA BRIDGE", "Still running in the tray.", QSystemTrayIcon.Information, 3000)
+            self.tray.showMessage("NABIAD COO DATA BRIDGE", "Still running in the tray.", QSystemTrayIcon.Information, 3000)
 
     def toast(self, text, kind="info"):
         self.toasts.show(text, kind)
 
     def notify(self, text):
         if self.tray and self.ui.get("notify", True) and not self.isActiveWindow():
-            self.tray.showMessage("NABIAD DATA BRIDGE", text, QSystemTrayIcon.Information, 6000)
+            self.tray.showMessage("NABIAD COO DATA BRIDGE", text, QSystemTrayIcon.Information, 6000)
 
     def _startup_enabled(self):
         if os.name != "nt":
@@ -1074,7 +1074,7 @@ class Window(QMainWindow):
         for b in (self.b_up_check, self.b_up_now, self.b_up_rb):
             row.addWidget(b)
         row.addStretch(); ug.addLayout(row, 6, 0, 1, 3)
-        self.s_autoupd = QCheckBox(t("up.auto")); self.s_autoupd.setChecked(self.ui.get("auto_update", True))
+        self.s_autoupd = QCheckBox(t("up.auto")); self.s_autoupd.setChecked(self.ui.get("auto_update", False))
         self.s_autoupd.toggled.connect(lambda b: (self.ui.update(auto_update=b), self._save_ui()))
         ug.addWidget(self.s_autoupd, 7, 0, 1, 3)
         note = QLabel(t("up.exe_note") if FROZEN else t("up.src_note")); note.setObjectName("caption"); note.setWordWrap(True); ug.addWidget(note, 8, 0, 1, 3)
@@ -1116,7 +1116,7 @@ class Window(QMainWindow):
             pass
 
     def auto_check_updates(self):
-        if os.environ.get("NABIAD_BRIDGE_NO_NET") or not self.ui.get("auto_update", True):
+        if os.environ.get("NABIAD_BRIDGE_NO_NET") or not self.ui.get("auto_update", False):
             return
         if time.time() - float(self.ui.get("last_update_check", 0)) < UPDATE_EVERY_S:
             return
@@ -1174,7 +1174,7 @@ class Window(QMainWindow):
             self.toast(why, "warn"); return
         info = self.upd
         q = t("up.confirm_exe" if FROZEN else "up.confirm", APP_VERSION, info["version"])
-        if QMessageBox.question(self, "NABIAD DATA BRIDGE", q) != QMessageBox.Yes:
+        if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", q) != QMessageBox.Yes:
             return
         self._up_prog = (0, 0, ""); self.up_bar.setValue(0); self.up_bar.setVisible(True); self.up_status.setText(""); self.render_update()
         def progress(i, n, name):
@@ -1224,7 +1224,7 @@ class Window(QMainWindow):
         why = self._update_blocker()
         if why:
             self.toast(why, "warn"); return
-        if QMessageBox.question(self, "NABIAD DATA BRIDGE", t("up.rb_confirm", ver)) != QMessageBox.Yes:
+        if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", t("up.rb_confirm", ver)) != QMessageBox.Yes:
             return
         try:
             res = U.rollback(HERE)
@@ -1441,7 +1441,7 @@ def main():
         except Exception:
             pass
     app = QApplication(sys.argv)
-    app.setApplicationName("NABIAD DATA BRIDGE")
+    app.setApplicationName("NABIAD COO DATA BRIDGE")
     app.setQuitOnLastWindowClosed(False)
     shot = "--shot" in sys.argv
     lock = None
@@ -1454,7 +1454,7 @@ def main():
             while not locked and time.time() < end:
                 time.sleep(0.4); locked = lock.tryLock(100)
         if not locked:
-            QMessageBox.information(None, "NABIAD DATA BRIDGE", "NABIAD DATA BRIDGE is already open (check the system tray).")
+            QMessageBox.information(None, "NABIAD COO DATA BRIDGE", "NABIAD COO DATA BRIDGE is already open (check the system tray).")
             sys.exit(0)
     def hook(et, ev, tb):
         text = "".join(traceback.format_exception(et, ev, tb)); log_error("Unhandled:\n" + text)
