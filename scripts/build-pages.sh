@@ -35,6 +35,31 @@ NODE
 fi
 
 
+# Cloudflare deployments get a distinct asset/cache revision per source commit.
+# Keep the source release version and offline-shell compatibility intact.
+if [[ "${CF_PAGES:-}" == "1" ]]; then
+  node - "$OUT" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = process.argv[2];
+const sha = process.env.CF_PAGES_COMMIT_SHA || '';
+if (!/^[a-f0-9]{40}$/i.test(sha)) throw new Error('Missing Cloudflare commit SHA');
+const htmlFile = path.join(dir, 'index.html');
+const swFile = path.join(dir, 'sw.js');
+const html = fs.readFileSync(htmlFile, 'utf8');
+const sw = fs.readFileSync(swFile, 'utf8');
+const version = sw.match(/^const VERSION = "([\w.-]+)";$/m)?.[1];
+if (!version || !html.includes('src="src/app.js?v=' + version + '"')) throw new Error('Shell and worker versions do not match');
+const revision = version + '-' + sha.slice(0, 12).toLowerCase();
+const nextHtml = html.split('?v=' + version + '"').join('?v=' + revision + '"');
+const nextSw = sw.replace('const VERSION = "' + version + '";', 'const VERSION = "' + revision + '";');
+if (!nextHtml.includes('src="src/app.js?v=' + revision + '"') || !nextSw.includes('const VERSION = "' + revision + '";')) throw new Error('Cache revision generation failed');
+fs.writeFileSync(htmlFile, nextHtml);
+fs.writeFileSync(swFile, nextSw);
+console.log('COO cache revision: ' + revision);
+NODE
+fi
+
 fail=0
 # 1. every script, stylesheet and icon index.html names must be in the site
 for u in $(grep -oE '(src|href)="[^"#:]+"' index.html | sed -E 's/^(src|href)="//; s/"$//; s/\?.*$//' | sort -u); do
