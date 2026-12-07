@@ -288,7 +288,7 @@ class Window(QMainWindow):
         except Exception:
             self.cfg = {}; self.cfg_error = True
         self.al_cfg.set("warn", t("al.config_missing") if self.cfg_error else "")
-        self.f_tally.setText(self.cfg.get("tally_url", "http://localhost:9000"))
+        self.f_tally.setText(self.cfg.get("tally_url", "http://127.0.0.1:9000"))
         self.f_sburl.setText(self.cfg.get("supabase_url", ""))
         self.f_sbkey.setText(self.cfg.get("supabase_anon_key", ""))
         try:
@@ -1437,7 +1437,7 @@ def main():
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nabiad.DataBridge")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nabiad.COODataBridge")
         except Exception:
             pass
     app = QApplication(sys.argv)
@@ -1446,7 +1446,7 @@ def main():
     shot = "--shot" in sys.argv
     lock = None
     if not shot:  # one window only
-        lock = QLockFile(os.path.join(QStandardPaths.writableLocation(QStandardPaths.TempLocation), "nabiad_data_bridge.lock"))
+        lock = QLockFile(os.path.join(QStandardPaths.writableLocation(QStandardPaths.TempLocation), "nabiad_coo_data_bridge.lock"))
         lock.setStaleLockTime(0)
         locked = lock.tryLock(100)
         if not locked and "--after-update" in sys.argv:  # started by the old window of an update: wait until it has closed
