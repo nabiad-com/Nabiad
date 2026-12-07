@@ -12,6 +12,10 @@ for f in "${FILES[@]}"; do cp -p "$f" "$OUT/"; done
 for d in "${DIRS[@]}"; do cp -pR "$d" "$OUT/"; done
 
 # COO-only build-time public configuration. No secret keys in browser assets.
+if [[ "${CF_PAGES:-}" == "1" && "${CF_PAGES_BRANCH:-}" == "main" && -z "${COO_SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
+  echo "COO configuration missing: set COO_SUPABASE_PUBLISHABLE_KEY in Production variables" >&2
+  exit 1
+fi
 if [[ -n "${COO_SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
   node - "$OUT/config.js" <<'NODE'
 const fs = require('node:fs');
@@ -27,6 +31,7 @@ cfg.SUPABASE_URL = 'https://qllipgerovlypjokfvpx.supabase.co';
 cfg.SUPABASE_ANON_KEY = key;
 fs.writeFileSync(file, 'window.NABIAD_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';\n');
 NODE
+  echo "COO Supabase public configuration generated"
 fi
 
 
