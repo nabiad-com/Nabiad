@@ -68,6 +68,20 @@ async function shellFallback(fallback) {
   const cache = await caches.open(CACHE);
   return (await cache.match(SHELL)) || fallback;
 }
+// Configuration can change independently of the application release.
+async function configurationAsset(request) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await fetch(request, {cache:"no-store"});
+    if (response.ok) {
+      try { await cache.put(request, response.clone()); } catch {}
+      return response;
+    }
+    return (await cache.match(request)) || response;
+  } catch {
+    return (await cache.match(request)) || Response.error();
+  }
+}
 async function staticAsset(request, store) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request);
@@ -83,6 +97,8 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET" || url.origin !== location.origin) return;
   if (request.mode === "navigate" && ENTRY_PATHS.has(url.pathname)) {
     event.respondWith(navigation(request));
+  } else if (url.pathname === new URL("config.js", SCOPE).pathname) {
+    event.respondWith(configurationAsset(request));
   } else if (CORE.includes(url.href) && url.href !== SHELL) {
     event.respondWith(staticAsset(request, true));
   } else if (url.pathname.startsWith(VENDOR_PATH)) {
