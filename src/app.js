@@ -335,7 +335,10 @@ function credModal(email, pw, name, reset) {
     <div class="mut xs" style="margin:10px 0">${en ? "This password is shown only now. Copy it before closing." : "এই পাসওয়ার্ড শুধু এখনই দেখা যাবে। বন্ধ করার আগে কপি করে নিন।"}</div>
     <div class="modal-actions"><button class="btn pri" id="cr-cp">${ico("copy")} ${en ? "Copy details" : "সব কপি করুন"}</button><button class="btn" id="cr-x">${en ? "Done" : "হয়েছে"}</button></div>`, (root, close) => { $("#cr-cp", root).onclick = () => copyText(txt, en ? "Details copied" : "তথ্য কপি হয়েছে"); $("#cr-x", root).onclick = close; });
 }
+const COO_HISTORICAL_USERS = new Set(["1409e217-2b38-415e-a9e9-92d750f0687a","315ad8a5-618c-43b4-a954-56cabc3ad36d","3b5a4445-ff1a-4844-aedd-34052a5ed169","62e81850-63ef-4c3a-b9c3-a10f0aff7373","84cab924-47d9-4030-874b-d08b091ed48c","adb58a55-72e2-4e41-97f7-0b7189a6b0ed","c7544c2b-ca72-48f7-a2ba-2dc230c9f044"]);
+function cooAssertManageable(id) { if (COO_HISTORICAL_USERS.has(id)) throw new Error("Historical account is locked"); }
 function editUserModal(u, after) {
+  cooAssertManageable(u.id);
   const en = LANG === "en", me = u.id === S.me.id, st = { av: undefined };
   const cur = () => st.av === undefined ? avaMap()[u.id] : st.av;
   modal(`<h2>✏️ ${en ? "Edit user" : "ব্যবহারকারী এডিট"}</h2>
@@ -364,7 +367,7 @@ function editUserModal(u, after) {
     };
   });
 }
-function resetPwModal(u) {
+function resetPwModal(u) { cooAssertManageable(u.id);
   const en = LANG === "en", me = u.id === S.me.id;
   modal(`<h2>🔑 ${en ? "Reset password" : "পাসওয়ার্ড রিসেট"}</h2>
     <div class="uh2">${avaEl(u.id, u.name, u.email)}<div><b>${esc(u.name || "—")}</b><div class="mut xs">${esc(u.email)}</div></div></div>
@@ -597,14 +600,14 @@ const SbAPI = {
   async deleteMark(id) { const { data, error } = await sb.from("leaf_marks").delete().eq("id", id).select("id"); if (error) throw error; if (!data || !data.length) throw new Error("admin_only"); },
   async deleteBook(id) { const { error } = await sb.from("books").delete().eq("id", id); if (error) throw /in_use/.test(error.message || "") ? new Error(bi("এই বইয়ের পাতায় চেক এন্ট্রি আছে — মুছা যাবে না। স্ট্যাটাস Finished বা Lost দিন", "This book has cheque entries — it cannot be deleted. Set the status to Finished or Lost instead.")) : error; },
   async dataKey() { const { data, error } = await sb.from("app_secrets").select("v").eq("k", "data_key").maybeSingle(); if (error || !data) throw new Error("ডাটা কী পাওয়া যায়নি"); return data.v; },
-  async setModuleAccess(id, config) { const { error } = await sb.rpc("admin_set_module_access", {target_id:id, config}); if (error) throw error; },
-  async users() { const { data, error } = await sb.from("profiles").select("*").order("role"); if (error) throw error; return data; },
-  async updateProfile(id, p) { const { error } = await sb.from("profiles").update(p).eq("id", id); if (error) throw userErr(error); },
+  async setModuleAccess(id, config) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_module_access", {target_id:id, config}); if (error) throw error; },
+  async users() { const { data, error } = await sb.from("profiles").select("*").order("role"); if (error) throw error; return (data || []).filter(u => !COO_HISTORICAL_USERS.has(u.id)); },
+  async updateProfile(id, p) { cooAssertManageable(id); const { error } = await sb.from("profiles").update(p).eq("id", id); if (error) throw userErr(error); },
   async createUser(email, password, name, role) { const { data, error } = await sb.rpc("admin_create_user", { p_email: email, p_password: password, p_name: name, p_role: role }); if (error) throw userErr(error); return data; },
-  async setUserPassword(id, password) { const { error } = await sb.rpc("admin_set_password", { p_user: id, p_password: password }); if (error) throw userErr(error); },
+  async setUserPassword(id, password) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_password", { p_user: id, p_password: password }); if (error) throw userErr(error); },
   async avatars() { const { data, error } = await sb.from("user_avatars").select("user_id,img"); if (error) throw error; return Object.fromEntries((data || []).map(r => [r.user_id, r.img])); },
   async setAvatar(img) { const { error } = await sb.rpc("set_my_avatar", { a: img || null }); if (error) throw error; },
-  async setUserAvatar(id, img) { const { error } = await sb.rpc("admin_set_avatar", { p_user: id, a: img || null }); if (error) throw userErr(error); },
+  async setUserAvatar(id, img) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_avatar", { p_user: id, a: img || null }); if (error) throw userErr(error); },
   /* v2: drafts, reminders, audit log, cheque photos (need schema_v2.sql) */
   async getDraft(d) { const { data, error } = await sb.from("balance_drafts").select("*").eq("date", d).maybeSingle(); if (error) throw error; return data ? { rows: data.data, at: data.updated_at, by: data.updated_by } : null; },
   async saveDraft(d, rows) { const { error } = await sb.from("balance_drafts").upsert({ date: d, data: rows, updated_by: S.me.name, updated_at: new Date().toISOString() }); if (error) throw error; },
@@ -5851,7 +5854,7 @@ function sessionDevice(row) {
       <div><dt>${bi("শেষ ব্যবহার","Last seen")}</dt><dd>${esc(auditStamp(row.last_seen))}</dd></div>
     </dl></div>`;
 }
-async function userSecModal(u, after) {
+async function userSecModal(u, after) { cooAssertManageable(u.id);
   const en = LANG === "en", me = u.id === S.me.id;
   modal(`<h2>🛡 ${en ? "Security" : "সিকিউরিটি"} — ${esc(u.name || u.email)}</h2><div class="card empty">${en ? "Loading…" : "লোড হচ্ছে…"}</div>`);
   let ss = [], act = [], sec = null;
