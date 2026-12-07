@@ -12,7 +12,7 @@ Credentials come from the environment (TALLY_BRIDGE_EMAIL / TALLY_BRIDGE_PASSWOR
 """
 import argparse, datetime as dt, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
-from coo_boundary import require_coo_url, require_local_tally
+from coo_boundary import require_coo_url, require_local_tally, isolated_open
 
 VERSION = "0.4.5"
 STOCK_DEFAULT = True  # month-end closing stock is read for every company unless "stock_snapshot" in the config says otherwise
@@ -52,7 +52,7 @@ def tally_post(url, xml, timeout=120):
     req = urllib.request.Request(url, data=xml.encode("utf-8"), method="POST",
                                  headers={"Content-Type": "text/xml; charset=utf-8"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with isolated_open(req, timeout=timeout) as r:
             return decode(r.read())
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
         raise TallyDown(f"Tally did not answer: {e}") from e
@@ -384,7 +384,7 @@ def http_json(method, url, headers, payload=None, _retry=True):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with isolated_open(req, timeout=60) as r:
             body = r.read()
             return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
