@@ -1,0 +1,113 @@
+name: One-time isolated COO snapshot import
+on:
+  push:
+    branches: [migration/coo-bootstrap]
+permissions:
+  contents: write
+jobs:
+  import:
+    if: github.repository == 'nabiad-com/Nabiad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SOURCE_SHA: 43c3d4c65c93831b2c7dfa56c6d954e2f0dddec4
+      INITIAL_SHA: 61806c762d4cb0845cbdf458c372d015fcb8e85a
+      TARGET_TOKEN: ${{ github.token }}
+    steps:
+      - name: Import verified snapshot without original history
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/nabiad-source"
+          dst="$RUNNER_TEMP/nabiad-destination"
+          git init -q "$src"
+          git -C "$src" fetch --depth=1 https://github.com/ruhulaminrevens/nabiad.git "$SOURCE_SHA"
+          test "$(git -C "$src" rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          auth="$(printf 'x-access-token:%s' "$TARGET_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" clone --single-branch --branch main "https://github.com/nabiad-com/Nabiad.git" "$dst"
+          test "$(git -C "$dst" rev-parse HEAD)" = "$INITIAL_SHA"
+          git -C "$src" archive "$SOURCE_SHA" | tar -xf - -C "$dst"
+          cd "$dst"
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re, shutil
+          root=pathlib.Path('.')
+          cfg=root/'config.js'
+          original=cfg.read_text()
+          vals=re.findall(r'(SUPABASE_URL|SUPABASE_ANON_KEY)\s*:\s*"([^"]+)"', original)
+          assert len(vals)==2, 'Expected two configured production values'
+          cfg.write_text(re.sub(r'(SUPABASE_URL|SUPABASE_ANON_KEY)(\s*:\s*)"[^"]+"', r'\1\2""', original))
+          for path in root.rglob('*'):
+              if not path.is_file() or '.git' in path.parts:
+                  continue
+              raw=path.read_bytes()
+              for _,value in vals:
+                  if value.encode() in raw:
+                      raw.decode('utf-8')
+                      raw=raw.replace(value.encode(), b'')
+              if raw!=path.read_bytes():
+                  path.write_bytes(raw)
+          archive=root/'docs/migration-disabled-workflows'
+          archive.parent.mkdir(exist_ok=True)
+          shutil.move(str(root/'.github/workflows'),str(archive))
+          (root/'CNAME').write_text('coo.nabiad.com\n')
+          html=root/'index.html'
+          html.write_text(re.sub(r'(?m)^.*<link[^>]+rel="preconnect"[^>]+href="[^"]*"[^>]*>\s*\n','',html.read_text()))
+          (root/'history.enc').unlink()
+          build=root/'scripts/build-pages.sh'
+          b=build.read_text().replace(' history.enc)',')').replace(r'|history\.enc','')
+          build.write_text(b)
+          for base in ['src','tools/tally-bridge','scripts']:
+              for p in (root/base).rglob('*'):
+                  if p.is_file() and p.suffix in {'.js','.py','.pyw','.json','.sh','.ps1','.bat','.iss','.spec'}:
+                      raw=p.read_bytes()
+                      new=raw.replace(b'ruhulaminrevens/nabiad',b'nabiad-com/Nabiad').replace(b'app.nabiad.com',b'coo.nabiad.com')
+                      if new!=raw:
+                          p.write_bytes(new)
+          bridge=root/'tools/tally-bridge'
+          example=bridge/'config.example.json'
+          obj=json.loads(example.read_text())
+          obj['tally_url']='http://127.0.0.1:19000'
+          obj['companies']=['COO Sandbox']
+          obj['intercompany_ledgers']={}
+          obj['company_start_dates']={}
+          example.write_text(json.dumps(obj,indent=2,ensure_ascii=False)+'\n')
+          manifest=bridge/'update_manifest.json'
+          obj=json.loads(manifest.read_text())
+          for name in obj['files']:
+              p=bridge/name
+              if p.exists():
+                  obj['files'][name]=hashlib.sha256(p.read_bytes()).hexdigest()
+          manifest.write_text(json.dumps(obj,indent=1,ensure_ascii=False)+'\n')
+          note='''# COO independent snapshot
+          
+          Source: ruhulaminrevens/nabiad, commit 43c3d4c65c93831b2c7dfa56c6d954e2f0dddec4.
+          Destination: nabiad-com/Nabiad. Intended domain: coo.nabiad.com.
+          
+          Imported source only, without original Git history, credentials, or encrypted historical dataset (history.enc).
+          Original workflow definitions are archived in docs/migration-disabled-workflows; do not enable production backup/deploy jobs.
+          Supabase URL and key are empty for demo mode. Configure a dedicated test/COO backend before using real data.
+          Tally example uses sandbox port/company. Never run the bridge against production Tally without separate explicit authorization.
+          Private repo updater requires separate supported authorization or private release distribution.
+          Deploy only the allowlisted _site output of scripts/build-pages.sh, not the repository root.
+          DNS, hosting, separate database creation, full secret review, and functional acceptance are not part of this import.
+          Existing documentation/screenshots are copied from the public source and may describe the old environment; review before sharing or deployment.
+          '''
+          (root/'docs/COO-MIGRATION.md').write_text(note)
+          agents=root/'AGENTS.md'
+          agents.write_text('## COO isolation boundary\n\nUse only nabiad-com/Nabiad and coo.nabiad.com. Never deploy to or modify the original repository, production Supabase, backup targets, or production Tally. Read docs/COO-MIGRATION.md before operational work.\n\n'+agents.read_text())
+          for _,value in vals:
+              for p in root.rglob('*'):
+                  if p.is_file() and '.git' not in p.parts:
+                      assert value.encode() not in p.read_bytes(), 'Known production connection value remains in '+str(p)
+          assert not (root/'history.enc').exists()
+          assert not (root/'.github/workflows').exists()
+          assert (root/'CNAME').read_text().strip()=='coo.nabiad.com'
+          PY
+          bash scripts/build-pages.sh "$RUNNER_TEMP/coo-site"
+          for f in src/*.js sw.js config.js; do node --check "$f"; done
+          git add -A
+          git diff --cached --check || echo 'Existing source whitespace warnings; snapshot syntax and build checks passed.'
+          git -c user.name='NABIAD migration' -c user.email='noreply@github.com' commit -m "Import isolated COO source snapshot"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:refs/heads/main
+          echo "Imported commit $(git rev-parse HEAD), tracked files $(git ls-files | wc -l)"
