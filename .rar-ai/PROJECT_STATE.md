@@ -1,3 +1,15 @@
+# COO current checkpoint — 2026-12-07
+
+- Repository: nabiad-com/Nabiad (private), main; observed source baseline 60e0e08f8923160abd233bad7052c0324ff24e9f, source version 6.252-coo.1.
+- App: coo.nabiad.com; Cloudflare Pages; separate Supabase qllipgerovlypjokfvpx. Original environment is prohibited as a target.
+- Isolation policy merged in PR #2; login and migration snapshot established. Latest read-only check: 1 active admin, 7 locked historical users, 0 bridge registrations, 0 enabled posting settings, 0 enabled ledger creation.
+- Admin: candidate migration on coo/final-admin-hardening; NOT applied; 11 intended admin RPCs remain ungranted, plus intentionally disabled party ledger activation RPC. Candidate requires SQL review, including malformed test dollar quotes, and authorized execution and actual UI/negative tests.
+- Bridge: PR #1 open, head 8510b1a3d87567b630266ad846f5fc49fc434df4; Cloudflare Pages check success only. Endpoint guard unit cases authored; full integration, private updater distribution, Windows packaging and actual isolated Tally acceptance not established. No bridge activation.
+- Full handover NOT APPROVED. Read docs/COO-ISOLATION.md. Staff may only receive owner-authorized limited COO access.
+- No new paid service. No original environment action. No source version bump for documentation.
+
+## Historical inherited checkpoint (not operative instructions or current evidence)
+
 # Project checkpoint
 
 - Status: Modernization finished (R1–R6, S1, S2). Hardening merged (MFA fail-closed, branch protection, migration checksums, Tally cancel/edit sync). Enterprise programme Milestone 1 (performance) started 2026-12-01.
