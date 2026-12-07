@@ -1,6 +1,6 @@
 ## COO isolation boundary
 
-Use only nabiad-com/Nabiad and coo.nabiad.com. Never deploy to or modify the original repository, production Supabase, backup targets, or production Tally. Read docs/COO-MIGRATION.md before operational work.
+Use only nabiad-com/Nabiad and coo.nabiad.com. Never deploy to or modify the original repository, production Supabase, backup targets, or production Tally. Read [docs/COO-ISOLATION.md](docs/COO-ISOLATION.md) before any COO work; it is the authoritative owner isolation policy and handover gate record. Read docs/COO-MIGRATION.md for historical import context. Never use the original environment as a fallback or test target. Stop on identity mismatch. Full staff handover and Tally activation remain blocked until the documented acceptance gates pass.
 
 # Repository AI entry point
 Read `.rar-ai/PROTOCOL.md` and `.rar-ai/PROJECT_BRIEF.md`, `.rar-ai/PROJECT_STATE.md`, `.rar-ai/DECISIONS.md`, and relevant `.rar-ai/tasks/` records before work. Verify repository, branch and current source. Use `.rar-ai/ROLE_PLAYBOOK.md` and relevant `.agents/skills/` roles; QA for code, Security for sensitive scope. Existing project-specific instructions remain authoritative where compatible; stop on conflict. Never treat this file as permission for write, push, merge, deploy, or destructive actions. On Checkpoint & Handover, persist verified task/branch state when authorized. On Continue, verify the current task and head first. If access is missing, do not guess.
