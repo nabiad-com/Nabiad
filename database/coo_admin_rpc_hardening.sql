@@ -1,3 +1,8 @@
+-- COO-only REVIEW CANDIDATE. Do not execute on production until reviewed.
+-- Existing RPC bodies use direct Auth-table writes inherited from the source;
+-- review against supported Supabase Auth Admin APIs and authorization requirements.
+-- Acceptance must use an authorized, separate test environment and disposable users;
+-- do not impersonate a live administrator or synthesize production JWT claims.
 BEGIN;
 DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id='a5109221-2117-44ef-be69-2b4e685b14e3' AND email='coo@nabiad.com' AND role='admin' AND active) THEN RAISE EXCEPTION 'Wrong COO target'; END IF; END $$;
 CREATE OR REPLACE FUNCTION public.admin_create_user(p_email text, p_password text, p_name text, p_role text)
@@ -233,61 +238,17 @@ end $function$;
 REVOKE EXECUTE ON FUNCTION public.admin_view_as_scope(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_view_as_scope(uuid) TO authenticated;
 
--- Transactional acceptance: no test account or test audit entries persist.
-SAVEPOINT coo_rpc_acceptance;
-DO $
-DECLARE sid uuid;
+-- Verify grants before commit (permission metadata only, no Auth data changes).
+DO $$
+DECLARE f record;
 BEGIN
- SELECT s.id INTO sid FROM auth.sessions s
- JOIN public.profiles p ON p.id=s.user_id
- WHERE p.id='a5109221-2117-44ef-be69-2b4e685b14e3' AND p.active AND p.role='admin'
- AND (s.not_after IS NULL OR s.not_after>now())
- ORDER BY s.created_at DESC LIMIT 1;
- IF sid IS NULL THEN RAISE EXCEPTION 'No active COO admin session for acceptance'; END IF;
- PERFORM set_config('request.jwt.claims',jsonb_build_object('sub','a5109221-2117-44ef-be69-2b4e685b14e3','role','authenticated','aal','aal2','session_id',sid)::text,true);
-END $;
-SET LOCAL ROLE authenticated;
-DO $
-DECLARE uid uuid; em text := 'coo-qa-'||gen_random_uuid()::text||'@example.invalid';
-BEGIN
- IF public.my_role() IS DISTINCT FROM 'admin' THEN RAISE EXCEPTION 'Admin role test failed'; END IF;
- PERFORM public.admin_login_status();
- BEGIN
-  PERFORM public.admin_set_password('1409e217-2b38-415e-a9e9-92d750f0687a','not-a-real-password');
-  RAISE EXCEPTION 'Historical protection failed';
- EXCEPTION WHEN insufficient_privilege THEN NULL;
- END;
- uid := public.admin_create_user(em,gen_random_uuid()::text,'COO QA rollback','staff');
- IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=uid AND role='staff' AND active) THEN RAISE EXCEPTION 'Create profile test failed'; END IF;
- PERFORM public.admin_set_password(uid,gen_random_uuid()::text);
- PERFORM public.admin_set_email(uid,'changed-'||em);
- PERFORM public.admin_set_avatar(uid,NULL);
- PERFORM public.admin_view_as_scope(uid);
- PERFORM public.admin_log_view_as(uid,'view_as_start');
- PERFORM public.admin_log_view_as(uid,'view_as_end');
- PERFORM public.admin_revoke_sessions(uid,NULL);
- PERFORM public.admin_reset_login_verification(uid,'email');
- UPDATE public.profiles SET active=false WHERE id=uid;
- IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=uid AND NOT active) THEN RAISE EXCEPTION 'Deactivate test failed'; END IF;
- PERFORM public.admin_delete_user(uid);
- IF EXISTS(SELECT 1 FROM public.profiles WHERE id=uid) THEN RAISE EXCEPTION 'Delete test failed'; END IF;
-END $;
-RESET ROLE;
-ROLLBACK TO SAVEPOINT coo_rpc_acceptance;
--- No-session caller must be rejected even with forged role/aal claims.
-SAVEPOINT coo_rpc_negative;
-SET LOCAL request.jwt.claims='{"sub":"a5109221-2117-44ef-be69-2b4e685b14e3","role":"authenticated","aal":"aal2"}';
-SET LOCAL ROLE authenticated;
-DO $
-BEGIN
- BEGIN
-  PERFORM public.admin_login_status();
-  RAISE EXCEPTION 'No-session denial test failed';
- EXCEPTION WHEN insufficient_privilege THEN NULL;
- END;
-END $;
-RESET ROLE;
-ROLLBACK TO SAVEPOINT coo_rpc_negative;
-
+ FOR f IN SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public' AND p.proname IN ('admin_create_user','admin_delete_user','admin_log_view_as','admin_login_status','admin_reset_login_verification','admin_revoke_sessions','admin_set_avatar','admin_set_email','admin_set_password','admin_set_sales_groups','admin_view_as_scope')
+ LOOP
+  IF NOT has_function_privilege('authenticated',f.oid,'EXECUTE') OR has_function_privilege('anon',f.oid,'EXECUTE') THEN
+   RAISE EXCEPTION 'COO RPC grant verification failed';
+  END IF;
+ END LOOP;
+END $$;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
