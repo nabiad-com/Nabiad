@@ -1,4 +1,5 @@
 window.NABIAD_CONFIG = {
+  ALLOW_DEMO: false,
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
   START_DATE: "2026-11-14",

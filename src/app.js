@@ -1,7 +1,8 @@
 /* NABIAD Smart Finance Suite  (single-page app, no build step) */
 "use strict";
 const CFG = window.NABIAD_CONFIG || {};
-const DEMO = !CFG.SUPABASE_URL;
+const DEMO = CFG.ALLOW_DEMO === true && !CFG.SUPABASE_URL;
+const BACKEND_CONFIGURED = typeof CFG.SUPABASE_URL === "string" && /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(CFG.SUPABASE_URL) && typeof CFG.SUPABASE_ANON_KEY === "string" && CFG.SUPABASE_ANON_KEY.trim().length > 0;
 const STATUSES = ["Pending","Cleared","Bounced","Returned-Cash","Cancelled","Stopped"];
 const PURPOSES = ["Cash Withdrawal (ক্যাশ উত্তোলন)","Own A/C Transfer (নিজ অ্যাকাউন্টে জমা)","Supplier Payment (সাপ্লায়ার পেমেন্ট)","Rent (ভাড়া)","Loan/EMI (লোন কিস্তি)","Inter-company (সহযোগী প্রতিষ্ঠান)","Zakat/Donation (যাকাত/দান)","Cancelled/Spoiled (বাতিল/নষ্ট পাতা)"];
 /* v6.24 — user-added purposes (shared in DB table cheque_purposes, cached per device) */
@@ -5906,8 +5907,12 @@ function mfaForceEnroll() {
 }
 /* ---------- boot ---------- */
 let inited = false, tableMo = null;
-function onLangChange() { if (S.me && $("#view")) { shell(); route(); } else if (!S.me) loginView(LANG); }
+function onLangChange() { if (!DEMO && !BACKEND_CONFIGURED) return showBackendSetup(); if (S.me && $("#view")) { shell(); route(); } else if (!S.me) loginView(LANG); }
+function showBackendSetup() {
+  $("#app").innerHTML = '<div class="boot"><div class="card" style="max-width:440px;margin:16px;padding:24px;text-align:center"><div class="logo" style="margin:0 auto 16px"><img src="assets/icons/icon.svg" alt="Nabiad"></div><h2>NABIAD COO</h2><p class="alert">Independent database setup pending</p><p class="mut sm">The COO Supabase database must be configured before sign-in. Demo access is disabled. No production database connection is configured.</p></div></div>';
+}
 async function boot() {
+  if (!DEMO && !BACKEND_CONFIGURED) { showBackendSetup(); return; }
   try {
     if (!inited) { startI18n(); await API.init(); inited = true; loadBrand(); }
     if (!S.me) S.me = await API.session();
