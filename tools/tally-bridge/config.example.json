@@ -1,0 +1,16 @@
+{
+  "tally_url": "http://127.0.0.1:19000",
+  "companies": [
+    "COO Sandbox"
+  ],
+  "start_date": "2023-01-01",
+  "window_days": 60,
+  "deep_days": 150,
+  "batch_days": 30,
+  "ledgers_every_days": 7,
+  "pause_seconds": 2,
+  "intercompany_ledgers": {},
+  "supabase_url": "https://YOUR-PROJECT.supabase.co",
+  "supabase_anon_key": "PUBLISHABLE-KEY-ONLY",
+  "company_start_dates": {}
+}

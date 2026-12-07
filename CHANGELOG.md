@@ -1,0 +1,610 @@
+# Changelog
+
+Each app version bumps `sw.js` and every `?v=` in `index.html`. When a new version reaches `main`,
+`.github/workflows/release.yml` publishes a GitHub Release using the matching section below.
+
+## v6.252
+
+**Sales collection form fixes**
+
+- Sales **Collection entry**: the Date field now comes before the Party field.
+- **Deposited into** is now a type-to-search picker like the office Collection entry (bank colour dot, code, holder and bank). After a pick the box shows `BBL-1001 (HOLDER)`; the saved value is still the plain account code.
+- WhatsApp share text and share image show the account as `Account: BBL-1001 (NABIAD DISTRIBUTION LTD)` with the bank name (`BRAC Bank PLC`) on the next line. The office Deposit slip window shows the same account label.
+- Office **Distribution Collection** list on phone: the Sales tag and the Slip button sit together on one line under the party name (no more split icon and label), and the stray orange bar next to the checkbox is gone. No database change.
+
+## v6.251
+
+**Sales Team module 3D: New Party requests, approved in the office, created in Tally by the Bridge**
+
+- New Sales page **New party**, and a **New party** button at the top of the Sales Order and Collection entry forms that opens the same form as a popup: Business name, Address, Proprietor, Phone (11-digit Bangladeshi mobile, 013-019; +880 numbers are tidied), and the **Ledger** name filled by itself as "Business name-Zone, Thana/District" from the address, with other ideas as chips. **Under group** is picked by itself from the groups the Admin gave the login (the last one used first). A name already in the app or in Tally is refused. The salesperson sees their own requests and can edit or delete one while it is Pending.
+- New Admin / Staff page **Party requests** (Distribution): KPI tiles, status chips, search; Edit, Approve and Reject (a reason is required). Approve adds the party to the app at once and queues it for Tally; a request whose ledger is already in Tally is only linked. The Admin can send a failed one again.
+- Tally ledger creation is off by default and needs two switches: the Admin switch on the Party requests page and `party_ledger_create_enabled` in the Bridge `config.json`.
+- **Bridge 1.8.0** (`party_ledger.py`): creates the ledger in Nabiad Distribution Ltd. under the requested group (opening 0, bill-wise on), reads it back to confirm, updates the app's Tally ledger list and adds the party to `distribution_party_ledgers`, so its collections can post. It never makes a second ledger with the same name.
+- Database (migration 54, `schema_party_requests.sql`, owner runs it after the merge): tables `party_requests` and `party_ledger_settings`, guard trigger, `party_request_groups`, `party_request_decide`, `party_request_retry`, the Bridge RPCs, audit log, and the API gate allows Sales to use their own requests.
+
+## v6.249
+
+**Sales Team module, phase 3: Sales orders, collection entry with deposit slip, Sales dashboard**
+
+- New Sales page **Order**: own parties only, items and rates from Items & rates (Distribution, active), qty in ctn, remarks. Saved orders land in the office's **Distribution Orders** as Pending, marked with a **Sales** tag. The salesperson can edit or delete an order only while it is Pending; the database locks it once the office sets Today, Delivered or Cancel. After saving, the order can be shared to WhatsApp as an image with a text summary.
+- New Sales page **Collection entry**: party, date (today or up to 7 days back), amount, deposit account, remarks, and a deposit slip photo (camera or file, shrunk to a small JPEG) with a note. It lands in the office's **Distribution Collection** as Pending with a Sales tag and a **Slip** button that opens the photo and note; the office approves it as before. Approve, Hold or Cancel locks it for the salesperson. Share works the same way.
+- Admin and Staff rules do not change: the new database checks run only for Sales logins.
+- **Sales home**: orders summary for the month (orders, Pending, Today, Delivered), delivery status of orders not yet delivered, latest deliveries, and order movement by month since 01.01.2026, with New order / New collection buttons.
+- **My ledgers** for Sales: export PDF and Image only (no Excel), Share to WhatsApp, current month by default.
+- Database (migration 53, `schema_sales_entry.sql`, owner runs it after the merge): `sales_order_guard` and `sales_collection_guard` triggers, Sales insert/update/delete policies on `inv_orders` and `dist_collections`, `sales_deposit_accounts()`, new table `dist_collection_slips`, and the API gate allows these for Sales.
+
+## v6.248
+
+**Sales Team module, phase 2: My ledgers and Sales login security options**
+
+- New Sales page **My ledgers**: the Tally ledger view of the Parties page, limited by the database to the ledgers under the login's Party groups (opening, debit, credit, closing, voucher lines, Excel, print and share). Same rules and figures as the Admin's Parties page.
+- **Sales login security** (Admin → Users & Security → Sign-ins & security): three options for Sales logins, each switched on or off by the Admin, all off by default: email verification (6-digit code by email, once), phone verification (SMS code, once) and Google Authenticator 2FA (every sign-in). The card shows who has completed each and lets the Admin reset an email or phone verification. Email needs a custom SMTP sender and phone needs an SMS provider in Supabase Auth before they are turned on.
+- Database (migration 52, `schema_sales_ledger_login.sql`, owner runs it after the merge): `sales_ledger_balances` / `sales_ledger_book`, `app_login_policy`, `login_verifications`, and the API gate refuses a Sales login's data requests while a switched-on option is not met. Nothing changes for Admin, Boss or Staff.
+- Sales home: the long Party group list is folded into "N party groups"; the phone tab bar shows Home, Party and Ledger in English too.
+
+## v6.247
+
+**Sales Team module, phase 1: Sales login role**
+
+- New role **Sales** for Nabiad Distribution SM / ASM / RSM. The Admin picks it in New user or Edit user, then gives the login its **Party groups** (Admin → Users → Party groups): Tally groups such as "Dhaka Parties". The login sees only parties whose name is a Tally ledger under those groups or their sub-groups.
+- A Sales login sees only two pages: **Sales home** (my parties, this month's approved and pending collection, by ASM, top parties) and **My parties** (search, phone with call and WhatsApp links, this month's approved collection). Every other page sends it back to Sales home; nothing from cheques, bank or cash is loaded.
+- Database (migration 51, `schema_sales_role.sql`, owner runs it after the merge): a restrictive row guard on every table, so a Sales login reads only its groups' parties and their collections, orders, opening and sales register; an API gate refuses every other table and function for Sales; nothing changes for Admin, Staff or Boss.
+- Admin "view as user" for a Sales login shows the same Sales pages.
+
+## v6.246
+
+**Cheque Posting look on every page**
+
+- Page header buttons get a colour automatically (soft tint, coloured icon, coloured border): Excel green, PDF / Print red, Image / Screenshot violet, Share cyan, the rest blue, amber, green, violet in turn. Buttons that already had their own look are unchanged. Collection header icons now also show on phones.
+- Date navigator ‹ Prev / Next › is coloured on every page (Collection, Niramoy, Distribution, Cash Book, Bank Closing, ...).
+- KPI tiles in colour: Collection / Niramoy / Distribution stat tiles take a tint of their own colour (icons visible on phones), and the plain stat rows on Cash Book, Cash Review, Cheque Register and Cheque Posting take blue, green, amber, violet.
+- Collection Entry account list now looks like the Cheque Posting one: code and holder on one line, bank name once in the chip under it (it was shown twice).
+- New stylesheet `src/tone.css`. No database change.
+
+## v6.245
+
+**Dashboard / Home redesigned (Finance Command Center)**
+
+- One hero panel: greeting, Live/Offline badge, live clock, today's checklist (Bank closing, Cash Book, Reminders, Pending cheques, Backup for Admin) as pills that open the right page, the day's task score ring and **Total funds** (latest bank closing + latest cash closing, with the bank/cash split). The separate status strip under the hero is gone (it repeated the Today tiles).
+- Quick actions sit in one row under the hero (2 x 2 on phone).
+- New **Smart insights** card: up to six plain sentences worked out from the data already on the page (bank balance change since the previous closing and over ~30 days, blocked money, biggest bank share, cash receipts vs payments for 14 days, 7-day collection and entries waiting for approval, old pending cheques, missing closing days, closing streak). Each opens its page.
+- Sections are numbered dividers (Action & system, Group finance, Trends, Banks & cheques, Collection, Latest). "Hide" folds a section; the choice is remembered on this device. The section bar still jumps and opens a folded section.
+- Larger rounded cards, KPI values no longer wrap on phone, accent line on group company tiles.
+- New stylesheet `src/dash.css`. No database change.
+
+## v6.244
+
+**Admin → Brand: colour themes and custom palette**
+
+- 13 ready-made theme templates (NABIAD Indigo, Ocean Blue, Sky Cyan, Midnight Navy, Teal Mint, Emerald, Forest Green, Royal Purple, Rose Pink, Crimson Red, Sunset Orange, Amber Gold, Graphite), each shown as a small app preview.
+- Custom palette: primary, secondary and accent colour pickers with hex boxes, 18 quick swatches, "Colours from logo" (reads the main colours of the uploaded logo), and sidebar in the brand colour or dark neutral.
+- Picking a theme previews it on the whole app at once (sidebar, buttons, chips, links, table headers, hero cards) in light and dark mode; leaving without saving drops the preview. One Save stores the brand details and the theme for every device; Discard goes back.
+- Readable-text check: the primary colour is darkened (light mode) or lightened (dark mode) until text on it meets WCAG AA, and the card shows the contrast ratios.
+- The saved theme is cached on the device and painted before the first frame (no colour flash on start).
+- Database: migration 50 `schema_app_brand_theme.sql` adds `app_brand.theme` and `app_brand_set_theme()` (Admin only, audit-logged). Until it runs, brand name/logo save as before and saving a theme says the migration is needed.
+
+## v6.243
+
+**Entry forms redesigned: Cheque Posting, Collection Entry, Niramoy Delivery, Distribution Orders, RM Factory**
+
+- Cheque Posting: the "Recent" A/C chips and the remark suggestion chips were cut off at the bottom (a fixed 27 px row height from v6.142, older than the 32 px chip size). The row now fits the chip.
+- All four entry forms share one look: an icon header with a one-line guide and key hints (Enter, Ctrl+Enter, /), a ৳ amount box, and a footer bar for Clear / Save.
+- Collection Entry: the ASM / Salesman box is removed. The ASM is taken from the party (shown as a tag under the party name) and saved with the entry as before; it can still be changed in Edit. Account gets a full-size box beside Amount. Numbered steps 1-2-3 turn green when filled.
+- Niramoy Delivery and Distribution Orders: the form has three sections: details (transport or party), items (item builder, line list and a live total in the section header) and status & remarks (full-width status buttons and a full-width remarks box, which used to be cut off). Placeholders added for transport and vehicle.
+- RM Factory: laid out like Niramoy / Distribution: the entry card sits on the left (stock cards and the daily list on the right on wide screens). Combined "Daily stock entry" has numbered sections: Date & remarks, then one section per active product (Tamarind, Wood, any new one) with Ready / Delivery, the day-before stock in the section header and the live new stock under it. The per-product "Stock entry" has Date, Ready & delivery (with live new stock) and Remarks sections; Enter moves to the next box and saves at the end. Save logic unchanged.
+- PulsoIcon: icons now move everywhere. When a page opens, each visible icon plays its motion once (a few at a time, then rests). Icons that are not inside a button (page header tile, KPI tiles, card headings, empty states: 120 icons across the app that never moved) now play when their card or heading is hovered or tapped. List re-renders (typing in a search box) do not replay. Reduce motion (Settings or the OS) still turns all motion off.
+- New stylesheet `src/entry.css` (style.css is at its size budget). No database change.
+
+## v6.242
+
+**Admin reorganized**
+
+- Users and Security are one page, "Users & Security", with two tabs: Users and Sign-ins & security.
+- Backup & Restore moved into Setup, now "Setup & Backup", with two tabs: System status and Backup & Restore.
+- Old links (`#/admin?tab=sec`, `#/admin?tab=backup`, Dashboard backup chip, Audit route memory) still open the right tab.
+- Historical imports (old bank balance archive, 2026 restore, full history, Tally voucher history import) removed from Setup: one-time tools that are no longer needed. The saved data is not touched.
+- Overview: five compact section tiles in one row with a live line each; the Team & access / Backup & health panels get a proper header strip and spacing.
+- No database change.
+
+## v6.241
+
+**Settings and Admin redesigned**
+
+- Admin: every section opens with a header (icon, section name, one-line description) and live status chips: active users, last backup age, offsite backup result, accounts with missing details. Chips link to the section.
+- Admin side menu: coloured icon tiles and badges (incomplete accounts, number of users, backup age).
+- KPI tiles with icon, hint and accent line on Overview, Accounts and Users. On Accounts and Users a tile is a filter: click "Active · incomplete" to see the accounts that need details, "Inactive" to see blocked users.
+- Overview: destination cards with a live line each (active / incomplete accounts, users, last snapshot, last change, version).
+- Users: one-click role filter with counts, a 2FA-on tile, user cards with a role-coloured accent, tidy tags, an Access box and the actions in a two-column grid at the bottom of every card.
+- Setup: system check score ("8/8 checks OK"), checks in a grid, Historical imports always visible, Quick links as tiles.
+- Brand: form on the left, live preview of the sidebar and the sign-in card on the right, "Unsaved changes" hint.
+- Audit log, Backup and Security: their toolbar now sits as a plain action row under the section header.
+- Settings: status tiles in the profile card (connection, look, notifications, sync, storage), a section bar that highlights the section you are reading, label | control rows with a short hint for every option, App & data tiles, a separate danger zone for "Clear cache & reload", Admin shortcuts as tiles.
+- New stylesheet `src/admin.css` (style.css is at its size budget). No database change.
+
+## v6.240
+
+**Tally Dashboard redesigned**
+
+- New status bar under the title on every tab: sync state (all syncing / stale / issue, tap for Sync Health), last successful sync, number of companies, Bridge version, and quick links to Profit & Loss, Ledger balances and Cash Ledger.
+- Section tabs as a segmented bar; the Sync Health tab shows a red / amber badge when a company has a sync issue or is stale.
+- KPI tiles in the lighter style of the P&L page (white tile, coloured icon and accent line, readable text in light and dark mode); calmer filter cards and zebra tables.
+- Overview: the old "Financial reports: not available" card is replaced by links to the reports now built on the Tally mirror (Profit & Loss, Ledger balances, Cash Ledger, Tally reconcile).
+- Companies: data range in one column, cancelled / deleted in one column, a new "Data age" pill (today / days since the latest voucher), and a "Balances" button that opens the company on the Parties ledger view.
+- Reconciliation → Setup & readiness now reflects what the Bridge actually sends (opening balances, full group tree, month-end stock, same-sync ledger refresh) and links to the live reports; still missing: bill-wise allocations, item-wise stock, cheque reference rule, cash flow rules.
+- The pre-2026 fallback summary (used only before `schema_tally_dashboard_v2.sql`) was removed. No database change.
+
+## v6.239
+
+**Profit & Loss page redesigned**
+
+- New command bar: quick periods (this month, last month, this quarter, year to date, full year, last year; the active one is highlighted), year / months / compare / company in one row, and a summary line with the period, comparison, company count, how far Tally data has synced, and the last update.
+- Six KPI tiles: sales, gross profit, net profit or loss, net margin, purchase and total expenses, each with the change against the comparison period (green = better, red = worse), the earlier value or share of sales, and a month trend line.
+- Smart notes: why net profit moved (the biggest driver), Tally data not synced to the period end, no sales with costs, high indirect expenses, best and worst company, stock not included.
+- Statement split into "Trading account" (sales to gross profit) and "Profit & Loss account" (gross to net), with a % of sales column with bars; heads with no ledger in any period are hidden.
+- New charts: "Sales to net profit" waterfall, and "Where each ৳100 of sales goes".
+- Companies view: ranking cards (net profit, sales, margin, change; sort by net, sales or margin; tap a card to open its statement) above the side-by-side table, with profit and loss cells tinted.
+- Month view: separate sales and net profit charts, plus Average column and best / weakest month.
+- Print A4 now prints a proper sheet with the logo, KPI row, statement and company list; new Share button (image). Excel unchanged.
+- The page moved from `app.js` to the new file `src/pl.js`. No database change.
+
+## v6.238
+
+**Parties page: Tally ledger balances by company**
+
+- Parties (Admin and Boss): a "Tally ledgers" view. Pick a connected Tally company and every ledger of it is listed with SL, Ledger, Group / Under, Opening, Debit, Credit, Closing and Status (Dr / Cr / Nil, entries in the period), by default for the current month up to today. Presets: this month, last month, this year, today, or any dates.
+- Six live tiles for the filtered list: ledgers, opening, debit, credit, closing and the Dr / Cr balance totals. Filters: search, group or sub-group (Under), balance side, moved / idle; zero ledgers hidden unless asked; grouped by primary group with subtotals, or sorted by any column. Excel, Print A4 and Share (image).
+- Ledger window: opening, every entry with the other ledgers, narration and a running balance, closing; Excel, Print A4 and Share. A ledger that matches an app party also opens the app collection ledger.
+- App party list (the "App parties" tab, and the only view for other roles): division and district removed from the cards, filters and columns (still in the edit form and Excel). New "No phone" card.
+- Party collection window: Share button; tiles fit large amounts; printed sheets wait for the logo, so the header no longer prints an empty box.
+- Database migration 49 `schema_tally_ledger_balances.sql`: two read-only functions `tally_ledger_balances` and `tally_ledger_book` (Admin and Boss). Not applied; the owner runs it after a backup. Opening = Tally master opening + every mirrored entry before the start date.
+- New file `src/parties.js` (the Parties page moved out of `collection.js`).
+
+## v6.237
+
+**Admin → Brand, new version style, round sidebar button**
+
+- Admin → Brand: the Admin changes the company name, tagline and logo (PNG/JPG/WebP, shrunk to 256 px on the device) with a live preview. Shown in the sidebar, the login page and the window title; cached on each device so it shows at once. Saved through `app_brand_set()` (Admin only, audit-logged).
+- Version shown as `v6.2.37` (internal `6.237`): under the name next to the logo, in the window title, Settings and What's new. Numbering rule: the last two digits run 01-99, then the middle digit goes up (6.299 is followed by 6.301).
+- Sidebar collapse button: round and vertically centred; a pill under the logo when the sidebar is collapsed. The version badge moved out of the user card.
+- Database migration 48 `schema_app_brand.sql` (not applied; the owner runs it after a backup). Until then the app keeps the built-in NABIAD brand.
+
+## v6.236
+
+**App version in the sidebar**
+
+- The running app version shows under the user's name at the bottom of the sidebar (hidden when the sidebar is collapsed); it links to Settings.
+- Migration manifest: 46 (security hardening v1) and 47 (Tally posting reliability v1) recorded as applied; the owner ran both in the SQL Editor on 2026-12-06.
+
+## v6.235
+
+**Safer offline entries, stricter browser security and database hardening** (part 2 of splitting PR #235)
+
+- Offline queue: every saved-offline entry carries its owner and an id; only the signed-in owner's entries are sent, and sending stops if the session changes. Several open tabs take turns through a browser lock (Web Locks), so one entry is never sent twice. A failed device-storage write now shows an error instead of "saved". Rejected entries are kept for review first, then removed from the queue.
+- Log out clears this user's cached data, drafts and photos from the device (a shared PC keeps nothing of the last user).
+- Strict Content Security Policy: no inline script runs. The early theme and font code moved to `src/boot-theme.js`.
+- Profile photos are accepted only as JPEG, PNG or WebP images; anything else is ignored.
+- Names and filters shown in reports, the Collection screen and inventory are escaped; slow screens ignore an older answer that arrives after a newer one (Cash, Collection, Closing).
+- Paged reads use the shared `fetchPaged` helper (Collection, Cash Tally).
+- Database migration 46 `schema_security_hardening_v1.sql` (not applied; the owner runs it in the SQL Editor after a backup): same image rule for photos in the database, the old-import audit skip removed, deactivated users cannot list profiles or photos, audit log kept at least 90 days, tighter reminder and push-subscription rules.
+- No Bridge change. Admin Engineering Command Center from PR #235 is not included.
+
+## v6.234
+
+**Animated icons, Reduce motion, clearer contrast and named form fields** (part 1 of splitting PR #235)
+
+- PulsoIcon: the app's icons are drawn from a pinned copy of the open-source PulsoIcon set (70 icons, licence kept in `assets/pulsoicon/LICENSE`) and animate a little when their button is pointed at, focused or tapped (Web Animations API, no library). `ico()` falls back to the old icons if the script is missing.
+- Settings → Motion & animations: "Reduced motion" keeps every icon still; the system "reduce motion" setting is respected too.
+- Contrast: muted text, green and red tokens darkened to WCAG AA; inventory colours use the shared tokens (also right in dark mode).
+- Every Settings, period bar, date navigator and inventory order field has a label or `aria-label`; inventory names in labels are escaped.
+- No database change, no Bridge change.
+
+## v6.233
+
+**Inter-company map in one list**
+
+- More → Cash Ledger has a new view **Inter-company map**: every Nabiad-Cash & Bank ledger with a Bridge inter-company hint or a map, with the unit company and ledger it maps to, who mapped it and when, and Mapped / Left tiles; unmapped first; a warning when the map's company differs from the Bridge's. The Admin maps, changes or removes a map from the row (same `cashbook_ledger_ic_set`, audit-logged); others see it read-only. Excel sheet "Inter-company". A map is per ledger, not per month.
+- Production 2026-12-03 (owner OK on the card): 7 of 8 inter-company ledgers mapped to their unit's "NABIAD-CASH & BANK" ledger; backup `cashbook_ledgers_backup_20261203b`, audit rows written. "Nabiad Dertergent Factory" left for the owner (its Bridge hint points to Savar Coil Factory).
+- Tally Reconcile → Bank Closing: the list heading reads "All differences (within ৳1,000 included)" and shows the count over ৳1,000, which is the "Different days" tile.
+- No database change.
+
+## v6.232
+
+**Bank Closing drafts kept up to date from Tally; Cash Ledger compares bank lines**
+
+- Migration 45 (`schema_bank_tally_draft_refresh.sql`, owner runs it in the SQL Editor): `bank_tally_refresh_drafts(p_to)` goes through every Nabiad-Cash & Bank Tally day after the last saved Bank Closing (at most 60 days back) and writes that day's draft = each mapped daily account's last saved closing + Tally movement up to the day. A day with a saved closing and a draft saved by a person are never touched; a stale "Tally sync" draft is rewritten and a discarded one is made again. Cron `bank_tally_drafts` runs it at :09 and :39; an audit row is written only when a draft changed. Backup `balance_drafts_backup_20261203b`. Drafts stay drafts until staff check the statement and Save.
+- Cash Ledger → Day by day: bank deposit/withdrawal (memo) lines are now part of the app-vs-Tally comparison, because Tally posts them as cash Receipt/Payment vouchers against the Regular Bank A/C ledgers (owner screenshot 12.11: bank in 71,95,000 and bank out 27,20,000 were in Tally). Receipt/payment totals include them ("of which bank" shown below), and they pair voucher by voucher with a "Bank" tag.
+- Closing cash = the counted cash in hand when the day has one; opening + receipts − payments shows below it only when it differs (the v6.231 closing left out the bank lines on Cash Review days and could go negative). Excel Days sheet: "Closing (cash in hand)" and "Computed closing".
+- DB test `tests/db/bank-draft-refresh-test.sql` (17 checks).
+
+## v6.231
+
+**Cash Ledger: day reconcile and by-ledger views**
+
+- More → Cash Ledger has one row of views: **Day by day** (new default), **By ledger** (new), **All lines** (the former App records), **Tally vouchers** and **Ledger list**. The last view is remembered.
+- **Day by day**: for every day the opening cash, receipts, payments and closing cash from the app (the day's Cash Book, or the Cash Review totals when a day has no Cash Book), next to the Tally Receipt/Payment cash vouchers of Nabiad-Cash & Bank (`cash_tally_vouchers`). Each day is marked Matches, Differs, No Tally or Not in app; a cash-in-hand that differs from the closing is shown. Tiles: opening, total receipt, total payment, closing, days matching Tally, days to check (click to show only those). Tapping a day pairs its Cash Book lines with the Tally vouchers (voucher no + amount, ledger + amount, voucher no with another amount, amount only) and lists matched, amount differs, name differs, only in app and only in Tally. Bank deposit/withdrawal lines were shown but not compared (changed in v6.232).
+- **By ledger**: each ledger's receipt and payment totals in the app against Tally for the Cash Book days, with the difference; differences first, filters for search, type, purpose and "differences only"; tapping a ledger lists its lines by date from both sides.
+- **All lines**: each Cash Book line shows whether it is in Tally (or its mismatch).
+- Excel: Days and Vouchers sheets for the day view, a Ledgers sheet for the by-ledger view.
+- No database change. Migration 44 recorded as applied (owner ran it 2026-12-03).
+
+## v6.230
+
+**Inter-company reconcile: fast, filters, group links, narration-aware matching**
+
+- **Speed**: the Inter-company tab timed out for 01.01.2026 to today. The voucher list now reads each side with an index-friendly query and joins `ic_links` on equal keys instead of an OR condition (about 4-7 s -> about 0.2 s).
+- **Group links**: tick one or more vouchers on each side; a bar shows both totals and the difference, and "Link as group" saves them as one match (`ic_link_group`). A difference of 1 Taka or more needs a note. Reopening any voucher of a group reopens the whole group.
+- **Smart suggestions** for the ticked vouchers: same amount on the other side within 7 days, sets of 2-6 vouchers within 3 days whose sum is the same, and narration / ledger-name matches; one click ticks them. When both sides are ticked and totals differ, vouchers that fill the difference are suggested.
+- **Narration-aware auto match**: when several vouchers have the same date and amount, pairs are chosen by the same narration and shared words in the narration and party ledger (for example "Brother" <-> "Brothers Trade Center-..."), and only when the pair is the single best choice on both sides. Unclear ties are only suggested. Same amount within 3 days with the same narration is automatic, otherwise suggested. Automatic same-date pairs made earlier by voucher-number order are made again once with the new rules; links and marks made by the Admin are kept.
+- **Filters**: search (narration, ledger, voucher no, amount), side, voucher type, amount range, status (not matched, suggested, marked, matched, everything) and sort. "Confirm all" confirms every suggested pair of the company in the period. The matched list shows each pair or group with how it was matched and a Reopen button. Excel export follows the filters.
+- Demo mode shows synthetic inter-company vouchers so the screen can be tried.
+- Perf budget for `reconcile.js` raised on purpose from 12,000 to 20,000 B gz (measured 10,192 -> 17,313 B gz for the new matching screen).
+- New migration `schema_ic_reconcile_v2.sql` (order 44, not applied): backup `ic_links_backup_20261203` first, `grp` column and status `grouped`, `ic_words`, `ic_list`, `ic_link_group`, `ic_confirm_all`, faster `ic_vouchers` / `ic_summary` / `ic_unmatched`, new `ic_auto_match`. DB checks: `tests/db/ic-reconcile-v2-test.sql` (32).
+
+## v6.229
+
+**Cash Book ledger list from Tally, inter-company ledger map**
+
+- **Particulars list**: the Cash Book Receipt/Payment dropdown offers only active ledgers: ledgers used with the Cash ledger in Nabiad-Cash & Bank Receipt/Payment vouchers from 01.01.2026 (marked "Tally") and ledgers the Admin added. Names from earlier entries are no longer offered, and a new or changed entry must use a ledger from the list (an unchanged old name can still be saved). New Tally ledgers are added every 15 minutes by the existing Cash Book sync job.
+- Older names that Tally never used with Cash are switched off, not deleted; their group mapping stays and the Admin can switch them on again.
+- **Admin only** adds a ledger, renames a non-Tally ledger and switches ledgers on or off (Cash Ledger page → Ledger list). Staff still set Receipt/Payment groups with Map Ledgers.
+- **Inter-company**: a ledger whose Cash & Bank vouchers the Bridge marks with a unit company (Niramoy, ChawkBazar, Savar Coil, …) shows "↔ unit · not mapped" until the Admin maps it with the link button (Cash Book entry, Cash Ledger list or Ledger list) to the unit company and the unit's own ledger, picked from all Bridge companies' ledgers with the company name beside each. Mapped entries show "↔ company · ledger".
+- The Cash Book's "Ledgers" button is replaced by a "Cash Ledger" button (More → Cash Ledger).
+- New migration `schema_cashbook_ledger_tally.sql` (order 43, not applied): backup `cashbook_ledgers_backup_20261203` first, columns in_tally / origin / ic_hint / ic_company / ic_ledger, Admin-only insert, `cashbook_ledgers_tally_refresh()`, `cashbook_ledger_ic_set()`, cron `cash_tally_sync` also refreshes the list. DB checks: `tests/db/cashbook-ledger-tally-test.sql` (18).
+
+## v6.228
+
+**Fix: Bank Summary report sheet layout**
+
+- The Daily Bank Closing Report sheet (Bank Summary, Bank Closing preview) lost its table layout since v6.221: the header row sat in a narrow column and the rows were pushed to the right. Cause: the dashboard's Group Finance company tile used the same class name (`grp-t`) as the report table. The tile style now applies only to tiles; Image / PDF / Share of the sheet look right again.
+- UI smoke test now fails if any report table is not laid out as a table.
+
+## v6.227
+
+**Collection pages polish (Entry, Summary, Reports)**
+
+- Collection Entry: the account code never wraps ("DBBL-017" stays on one line); row actions stay on one line on desktop, so rows are shorter; on wide screens the entry form is narrower and the day list gets more room.
+- Last-7-days strip: taller bars with their amount on top (3.7L, 55K), a baseline, a highlighted selected day (also when it has no collection), keyboard focus ring.
+- Posted status chips show only the voucher number: Tally `#3330` stays green, Cash & Bank `#5617` is now violet (no tick, no "Tally"/"C&B" word; the tooltip and screen readers still say which). Waiting/review chips are unchanged.
+- New **Parties** button in the Collection Entry header: opens the party list (More → Parties).
+- Collection Summary sheet: in the entry-wise Party Ledger the TxnDate and Bank columns are wide enough for their text and no longer run into Party; "Entry" and "Amount" headers in the side tables no longer touch.
+- Report sheets (Summary, Reports, Collection Register) now head with the full company name **NABIAD DISTRIBUTION LTD**; the line under it is just "Collection Summary" / "Collection Report · <status>" (no "Distribution …" prefix).
+- Phones: Collection page header buttons sit in one row (three) or a 2 × 2 grid (four) instead of leaving one full-width button.
+- Layout and styling only: no change to data, posting or permissions.
+
+## v6.226
+
+**Tally reconcile for Nabiad-Cash & Bank (Bank Closing, Cash Book, inter-company)**
+
+- New **Tally Reconcile** page (Cash menu, Admin and Boss). **Bank Closing** tab: per account, the app's daily change (closing − previous closing) against the Tally ledger movement of the mapped Nabiad-Cash & Bank bank ledger, with exact / within ৳1,000 / different counts, a list of the days that differ, and the Tally days after the last saved closing. The app closing stays the bank statement balance; absolute balances are not compared because of old opening differences.
+- **Drafts from Tally** (Admin): for dates without a saved closing, one Bank Closing draft per date = last saved closing + Tally movement, for mapped daily accounts (marked "Tally draft", saved by "Tally sync"). Staff check the statement and Save on the Bank Closing page; a saved closing or an existing draft is never changed. Bank Closing shows "Tally ±x" under Expected for Admin and Boss.
+- **Cash Book** tab: per day and side, the Cash Book's Tally vouchers against the mirror. The new `cash_tally_sync_from_mirror` copies new Cash-ledger Receipt/Payment vouchers (ref `(No. :<voucher no>)`) every 15 minutes for the last 14 days, and on the Admin's button; existing rows, party names and Cash Book edits are never touched, and a day side from the old Excel import is skipped.
+- **Inter-company** tab: Cash & Bank vouchers paired with each unit's vouchers (Bridge `counter_company`): same GUID, then same date + amount (auto, every 30 minutes); a unique same-amount pair within 3 days is suggested for the Admin to confirm. The Admin links any two by hand, marks a voucher missing on the other side, or ignores it; per-company summary of open counts and amounts; Excel export on every tab.
+- Admin **Tally ledger map** (app account → Cash & Bank bank ledger).
+- New migration `schema_cashbank_reconcile.sql` (order 41, not applied): backups first, map table, comparison, draft, sync and inter-company functions, two cron jobs. Map rows with real ledger names are seeded from the project files, not this repository. DB checks: `tests/db/cashbank-reconcile-test.sql` (32).
+
+## v6.224
+
+**Post collections to Nabiad-Cash & Bank in Tally (Bridge 1.7.0)**
+
+- The Bridge posts every bank-account collection from `cashbank_from_date` (owner: 2026-11-01) into **Nabiad-Cash & Bank**: Dr the bank ledger of the collection's account (Bridge config `cashbank_account_ledgers`), Cr `Nabiad Distribution Ltd.`, narration `<account> (<bank ledger>).......<party> #<code>`. Cash, bKash and NAGAD are never posted there. A collection in Distribution posting goes only after its Distribution Journal is verified, with its values.
+- No doubles: before sending, the Bridge finds the collection's hand entry in that day's Cash & Bank Day Book (same amount, same bank ledger, bank charge line allowed) and links it instead (all exact hand entries of a batch are linked first, so one collection's entry never blocks another with the same date and amount); a hand entry on another bank ledger stops the collection for the Admin. Edits and cancels follow on posted vouchers; linked hand entries are left for the manual step. Each send, update and cancel is reserved once and read back from Tally.
+- Collection Entry (Admin): a second status chip **C&B** with the Cash & Bank voucher number ("hand entry" for linked ones) or the reason it is waiting; "Mark Cash & Bank action complete" for a cancelled collection that needs it. Delete stays blocked while a Cash & Bank voucher is active (app and database).
+- New migration `schema_cashbank_collection_posting.sql` (not applied). Off until the owner sets `cashbank_enabled` + `cashbank_from_date` in the database and `cashbank_posting_enabled` in the Bridge config. DB checks: 89. Bridge tests: 22 new.
+
+## v6.223
+
+**Profit & Loss page (Milestone 2, Command Center)**
+
+- New **Profit & Loss** page for Admin and Boss (More → লাভ-ক্ষতি, and a button on the Dashboard's Group Finance card). Pick any year and any month or month range; quick buttons for this month, last month, year to date and full year. Filters are remembered.
+- **Compare with** the previous period of the same length, the same months last year, or any custom range: each line shows both figures, the change and the change %.
+- Three views: **Statement** (one company or all combined: sales, direct incomes, opening/closing stock, purchase, direct expenses, gross profit, indirect incomes, indirect expenses, net profit, net margin), **Companies side by side** (all 10 companies plus combined, with change % under each figure) and **Month by month** (monthly table and net-profit bars, current vs comparison). Excel export (statement for every company plus monthly rows) and PDF.
+- Honest figures: a head with no ledger of that kind shows "—"; a period before a company's first mirrored voucher shows "no data", one that starts before it "partial"; until opening/closing stock comes from Tally, gross and net profit are labelled "before stock"; own expense sub-groups are marked approximate (*); combined figures do not eliminate inter-company trade.
+- New SQL `database/migrations/schema_group_pl.sql` (not applied; owner runs it after `schema_group_bi.sql`): `group_pl(from, to, compare_from, compare_to)` for Admin and Boss, and the empty tables the coming Bridge update fills: `tally_groups` (Tally group tree, so own sub-groups land under the right primary group), `tally_stock` (month-end closing stock) and `tally_ledgers.opening`. Read-only for financial data. DB checks: `tests/db/group-pl-test.sql` (21).
+
+## v6.222
+
+**Group Finance review fixes (Milestone 2, Command Center)**
+
+PR #214 was merged at v6.221 before these fixes; they ship here.
+
+- The totals row is labelled **Combined** (internal sales/purchases not eliminated, so not group external sales); figures with no ledger of that kind in the mirror show "—" (not available), never 0; each tile shows the last voucher date and the last successful Bridge sync separately (a company with no new entries still syncs), old last-entry dates are highlighted; cash/bank are labelled movement, not balance; non-accounting voucher types (orders, stock journals, BoM, physical stock) are excluded, because the mirror holds old Sales Order vouchers that name sales ledgers.
+- Phone 360/390 px: tile footer wraps, no sideways scroll. Company detail shows coverage start, last successful sync and last sync attempt.
+- `schema_group_bi.sql` (still not applied) returns null for kinds with no ledger, excludes non-accounting voucher types and adds sync fields. DB checks: 21.
+
+## v6.221
+
+**Dashboard: Group Finance, one card per group company (Milestone 2, Command Center phase CC-2)**
+
+- New **Group Finance** section on the Dashboard for Admin and Boss (jump bar: "Group"): group totals (sales, purchase, expense), the NABIAD CASH & BANK hub card (cash and bank in/out), then one tile per company in the owner's Company Master order with its category, sales, expense and last Tally entry (dot: last sync under 26 h green, under 3 days amber, older red). BHULTA GAUSIA FACTORY shows "Bridge pending" until it is added to the Bridge. Period: this month, last month or this year.
+- A tile opens the company detail: sales, purchase, expense, sales − purchase − expense, cash and bank in/out, monthly sales vs expense bars and the biggest expense heads.
+- New SQL `database/migrations/schema_group_bi.sql` (not applied; owner runs it): a monthly per-ledger summary of the Tally mirror (`tally_ledger_month`, no API access), rebuilt only when Tally data changed (same change signature as the Tally summary refresh), and `group_bi(from, to)` for Admin and Boss. Expense = Direct + Indirect Expenses (owner's choice); ledgers under a company's own expense sub-groups are counted by group name and marked approximate (*) until the Bridge sends the group tree. Checked against one company's Tally P&L: sales, purchase and indirect expenses match exactly.
+- Until the SQL is applied the section says "not set up yet". No change to any existing calculation, permission or financial table. DB checks: `tests/db/group-bi-test.sql`.
+
+## v6.220
+
+**Dashboard: Action Center and System Health (Milestone 2, Command Center phase CC-1)**
+
+- "Needs attention" is now the **Action Center** and sits right under the KPI row, in its own section (`#d-sec-ac`). The jump bar lists it second.
+- Boss (read-only role) sees the Action Center items as plain rows, with no links or buttons, as decided by the owner.
+- Admin gets a **System Health** card next to it: last backup age, and one row per Tally company with a status dot from the age of its last good sync (green under 26 h, amber under 3 days, red older or when the last run failed). It reads the existing admin-only `tally_sync_health` RPC (cached), so no new SQL. "Details" opens the Tally Dashboard.
+- No change to any calculation, total, permission or data.
+
+## v6.219
+
+**Dashboard: one card header style, clearer empty states (Milestone 2, phase 2 start)**
+
+- Six dashboard cards (bank balance trend, cash receipts vs payments, balance by bank, cheque pipeline, distribution collection, needs attention) had an inline `padding:0 0 10px` header, so the tinted header band sat tight against its text and looked cut off next to the full-width headers of the other cards. They now use `.ch.ch-in`, which runs edge to edge like the flush cards (owner's marked screenshot).
+- Empty states (`.empty`) show an inbox icon instead of a blank tile; on the dashboard they take less height.
+- No change to any calculation, total, permission or data.
+
+## v6.218
+
+**One button look on every page (Milestone 2, U3b)**
+
+- Buttons use three heights from tokens: small 32 px, normal 40 px, large 46 px on desktop (36 / 44 / 48 px on phones), all with one 10 px corner radius. About 60 per-page height and radius values in `style.css`, `inv.css` and `cashbook.css` now read the tokens.
+- Filter chips have one pill height (32 / 36 px); segmented tabs (period tabs, inventory and bank tabs) have one height (36 / 40 px) and one inner radius.
+- Measured on the demo data (all pages): distinct looks (height, radius, font size) of buttons, chips and icon buttons went from 23 to 18 on desktop and from 27 to 19 on phones. Normal buttons were 38, 40 or 42 px tall and small ones 30 to 36 px depending on the page; corners were 9, 10, 11 or 12 px. Kept on purpose: the joined date navigator, the big two-line bottom bar, and form-row buttons that match their input height. Rules in `docs/design/UI_BUTTONS.md`.
+- UI check: `btnKinds` now counts only action controls (`.btn`, `.chip`, `.sn-chip`, `.iconbtn`); card-buttons, chart columns and stat tiles are no longer counted. The baseline was refreshed with this change.
+- No change to any calculation, total, permission or data.
+
+## v6.217
+
+**Accounts Grid fix, and faster CI**
+
+- Fix (v6.216 regression): in Accounts → Grid, only the first card of each bank sat in the grid; the rest went full width, so Grid looked like List. The card template closed one `</div>` too many; harmless before grouping, it now closed each bank's grid after its first card. The UI smoke test now fails if any card sits outside its bank's grid.
+- Fix: a mobile banking account with no number (e.g. Nagad) showed its phone icon at full card width (no size was set for that icon).
+- Faster CI, no test removed: the 24 UI smoke runs go 4 at a time (about 6 min -> about 2 min on GitHub), the 4 UI-ratchet runs go side by side, and the browser tests are split into two jobs that run in parallel (`ui-smoke`, `ui-flows`). A newer push to the same PR cancels the older run, and changes only under `docs/` or `.rar-ai/` skip the app tests.
+- UI ratchet runs with reduced motion and waits for entry animations, so a card still scaling in is not counted as a small tap target.
+- No change to any calculation, total, permission or data.
+
+## v6.216
+
+**Accounts Grid grouped by bank, and a fix for overlapping filter chips**
+
+- Accounts → Grid view is grouped by bank name A–Z with a heading and count per bank, the same groups as List view. Cards keep their bank colours. The count line shows "61 accounts · 14 groups · Bank name A–Z" in both views.
+- Fix (v6.215 regression): the Accounts filter chips overlapped on phones when the row held more chips than fit. v6.215 had given text chips a 32 px minimum width, which let the scrolling row squeeze every chip to 32 px. Now only icon-only buttons get a minimum width, and they never shrink; text chips keep their natural width.
+- Fix: Cheque posting scrolled sideways by 6 px on 360 px phones (a grid column could not shrink below its content).
+- Fix: Cheque posting: on narrow phones with English labels the Purpose buttons pushed the page sideways; they now wrap below the label when they do not fit.
+- UI check (`tests/ui/ui-audit-test.js`): new `overflow` count (labels spilling out of buttons, links and chips) and a 360 px English phone run. On v6.215 it counts 5 overflowing chip labels on the 390 px phone run and 9 on the 360 px run (chart columns not counted); now 0. Sideways scroll at 360 px: 6 -> 0.
+- No change to any calculation, total, permission or data.
+
+## v6.215
+
+**Bigger tap targets** (Milestone 2, UI/UX foundation, step U3a)
+
+- Every button and button-like link is now at least 32 x 32 px on phone and desktop. Measured on the demo build: small tap targets 69 -> 0 on phone and 92 -> 0 on desktop (chart columns, which are tall data marks, are not counted).
+- Done with one block at the end of `style.css` (`min-height` / `min-width`), no forced rules. Text links inside rows keep the row height.
+- No change to any calculation, total, permission or data.
+
+## v6.214
+
+**One type scale for the whole app** (Milestone 2, UI/UX foundation, step U2) and a UI quality check in CI (step U1)
+
+- Every font size in `style.css`, `inv.css`, `cashbook.css` and `tally.css` now uses one of 11 size tokens (`--fs-2xs` 10 px ... `--fs-5xl` 32 px). About 630 sizes moved by at most 1.5 px (most by 0 or 0.5 px), for example 12.5 px to 13 px and 10.5 px to 11 px. Print layouts and chart labels keep their own sizes.
+- New CI check `tests/ui/ui-audit-test.js` measures every demo page (desktop, phone, dark) and fails if a page gets worse: sideways scroll, unnamed controls, small tap targets, number of font sizes, button looks, low-contrast text, CSS colours and `!important`.
+- No change to any calculation, total, permission or data.
+
+## v6.213
+
+**The app measures its own speed** (performance; owner's choice "Auto measure in app")
+
+- For every page you open, the app notes how long it took until the page showed its content, and once per load how long start-up took. Every few pages it sends these numbers to the database, where only the Admin can read them (`select * from perf_summary(7);`).
+- Only the page name, the time in milliseconds, how many database requests it made, desktop or mobile, and the network type are sent. No amounts, party names, record ids or passwords. Nothing is sent in demo mode, offline, or while the Admin uses "View as user".
+- New database step `database/migrations/schema_perf_samples.sql` (one new table, kept 90 days). Until it is applied the app tries once, then stops sending; nothing else changes.
+
+## v6.212
+
+**Sales team groundwork: levels, managers and team scope in "View as user"** (phase 1 of the SM / ASM / RSM roles)
+
+- Party list → ASM list: the Admin can give each sales person a level (SM, ASM or RSM) and a manager. Nobody can report to themself or to someone below them.
+- Admin → Users: new "Sales person" button links a login to a sales person. The card shows the link.
+- "View as user" for a linked login shows only the parties of that sales person and everyone below them (RSM → ASM → SM), with their collections, opening / sales ledger and distribution orders. The bar shows the team and party count.
+- New database step `database/migrations/schema_sales_scope.sql` (two columns, one link column on profiles, a loop guard and the scope functions). It changes nobody's access. Until it is applied, the new buttons stay hidden.
+
+No Sales Person login role yet (phase 2). No change to 2FA, posted-collection rules or Tally posting.
+
+## v6.211
+
+**Balance history loads in two round trips instead of one per 1,000 rows** (performance)
+
+- The Dashboard trend (45 days), Cash pages, Bank reports and the 90-day history read the `balances` table in pages of 1,000 rows. These pages were requested one after another; they are now requested together after the first one. The whole history (about 13,000 rows) takes 2 round trips instead of 14; the Dashboard's 45 days take 2 instead of 3. Each round trip to the database (Tokyo) costs the full distance from Bangladesh.
+- Same rows in the same order (test `tests/unit/fetch-paged-test.js` compares with the old loop). Rows saved while the pages load are still read.
+
+## v6.210
+
+**Admin can view the app as a selected user** (read-only preview)
+
+- Admin Panel → Users: new "View as user" button on every Staff and Boss card. The app then shows that user's role and module access: the same menus, pages and buttons. An amber bar at the top says whose view it is, with "Exit preview".
+- Read-only: while the preview is on, every save, edit, delete, approval, upload and password or 2FA change is refused in the browser. The Admin stays signed in as themself, so the database still checks every request as the Admin.
+- Audit: a preview starts only after the database has written `view_as_start` to the audit log under the Admin's name; `view_as_end` is written when it ends. Reloading the page, logging out or the auto-lock ends the preview.
+- Data is loaded with the Admin's account, so a few lists (such as reminders) can show more than the user sees. The bar and the start dialog say so.
+- New database step `database/migrations/schema_view_as_audit.sql` (one function, `admin_log_view_as`). Until it is applied the button explains that and no preview starts.
+
+No change to 2FA, posted-collection rules or Tally posting.
+
+## v6.209
+
+**A collection posted in Tally can be edited again, and the edit reaches Tally** (Tally posting, off until the owner turns it on)
+
+- In Collection Entry, the Edit button is back for an approved collection that is posted in Tally. If the party, account, amount or date was wrong after approval, fix it in Nabiad.
+- After saving, the Admin sees what is in Tally now and the new values, and authorizes the Tally update. The row then shows "Update queued" and Bridge 1.5.0 changes the same Journal in Tally (same voucher number, Master ID and GUID), reads it back, and only then records it. "Later" leaves the row as "Update needs approval" with a button to authorize it.
+- Only the values the Admin approved are sent. If the collection is edited again, or the voucher was changed in Tally, the approval no longer applies and nothing is sent. An attempt Tally did not confirm is never sent again: the row shows "Action needed" with the reason.
+- A collection that is queued, being verified, being updated in Tally or cancelled still cannot be edited. A posted collection must keep a party from the party list.
+- Cancelling a posted collection now reaches Tally about 10 seconds after Cancel instead of 2 minutes.
+
+New database step `database/migrations/schema_distribution_posting_correction_auto.sql` (owner applies it). Until it is applied and `automatic_correction_enabled` is on, approved edits wait and nothing is sent to Tally.
+
+## v6.208
+
+**Long Tally reasons no longer stretch the Collection Entry table**
+
+- When the Bridge reports why a Tally step needs attention, the row now shows the short reason on at most two lines. Tally's full answer (counts and error text) is in the tooltip.
+- The collection table no longer scrolls sideways because of a long reason.
+
+No database, schema or Tally posting change.
+
+## v6.207
+
+**Admin can delete a cancelled collection once its Tally voucher is no longer active**
+
+- In Collection Entry, the Admin delete button comes back for a cancelled collection whose Tally voucher has been cancelled (confirmed by the Bridge) or whose manual Tally action has been marked complete.
+- A collection whose Tally voucher is still active (posted, queued, cancel pending or "Action needed") still cannot be deleted. Delete re-checks the status first and fails closed, as before.
+- The Tally posting record is kept as the audit trail after the delete.
+
+No database, schema or Tally posting change.
+
+## v6.206
+
+**A collection sent to Tally can no longer be edited** (financial integrity fix)
+
+- In Collection Entry, the Edit button is hidden for a collection that is in Tally posting (queued, posted, in review, cancelled or awaiting manual action).
+- Edit and Save both re-check the posting status first. If the collection was sent to Tally after the page loaded, or the status cannot be checked, the edit is refused with a message to cancel it and enter a new collection.
+- Why: an edit after posting is not sent to Tally, so the amount or party in Nabiad and Tally could drift apart.
+
+No database, schema or Tally posting change. Collections that were never sent to Tally can still be edited as before.
+
+## v6.205
+
+**Cancelling a posted collection can also cancel its Tally voucher** (Tally posting, off until the owner turns it on)
+
+- New database step `database/migrations/schema_distribution_posting_cancel.sql` and Bridge 1.4.0. When the owner turns on `automatic_cancel_enabled`, the Bridge cancels the Journal in Tally for a posted Distribution collection that was cancelled in Nabiad at least 2 minutes earlier.
+- The Bridge reads the voucher from Tally first. If it is already cancelled (done by hand), it only records that. Otherwise it reserves the cancel once, sends it, reads the voucher back and records it only when Tally shows it cancelled. An unconfirmed attempt is never sent again; it waits for the Admin.
+- If anything does not match (voucher missing, Master ID or number changed, Tally error), the app shows "Action needed" with the reason, and "Mark Tally action complete" works as before.
+- New chips in Collection Entry: "Cancel queued", "Verifying cancel", "Cancelled" (in Tally) and "Action needed" with the reason.
+- A collection whose Tally voucher has been cancelled can no longer be approved again; enter a new collection instead.
+
+Until the database step is applied and the switch is on, nothing changes: cancelled collections keep the manual Tally step.
+
+## v6.204
+
+**A collection sent to Tally can no longer be deleted** (financial integrity fix)
+
+- In Collection Entry, the Admin delete button is hidden for a collection that is in Tally posting (queued, posted, in review or awaiting manual action).
+- Delete re-checks the posting status first. If the collection was sent to Tally after the page loaded, or the status cannot be checked, delete is refused with a message to cancel instead. Cancelling keeps the "Manual Tally action pending" step visible.
+- Why: on 2026-11-28 a posted test collection (৳1,000) was deleted, which left a verified posting with no record in Nabiad.
+
+No database, schema or Tally posting change. Collections that were never sent to Tally can still be deleted as before.
+
+## v6.203
+
+**2FA check fails closed** (security fix)
+
+- If the app cannot confirm two-step verification at start-up, it now stops on a screen with "Try again" and "Sign out" instead of opening, cached data included. Before, an error during the check let the app continue.
+- A user who has 2FA must enter the code before anything is shown. Offline, the app reads the session saved on the device: if it was verified with 2FA (or the user has no 2FA and is not Admin or Boss), offline use works as before. Otherwise it asks to connect to the internet.
+- Admin and Boss must finish 2FA setup. If setup cannot start, the app no longer opens with a "turn it on later" message.
+- A 2FA factor added on another device is now asked for on this one too.
+- Login, 2FA setup in Settings, and the Admin "reset 2FA" recovery are unchanged. Demo mode has no 2FA.
+
+No database, schema, Tally posting or stored-data change. The database still refuses data to a session without 2FA for any user who has 2FA turned on.
+
+## v6.202
+
+**Audit and Security code split out of `app.js`** (code organization, no visible change)
+
+- The audit log, the Audit & Security page with its Backup and Security tabs, backup restore, sessions and their API calls move unchanged from `src/app.js` into the new `src/audit.js`, loaded right after `app.js`. `app.js` shrinks by 592 lines.
+- Permission checks are unchanged, and the database still enforces them.
+- The service worker caches the new file for offline use; the performance budget covers it.
+
+No database, schema, Tally posting or stored-data change.
+
+## v6.201
+
+**Bank and Cheque report code split out of `app.js`** (code organization, no visible change)
+
+- The Bank and Cheque report page and its interactive dashboards move unchanged from `src/app.js` into the new `src/reports.js`, loaded after `cash.js`. `app.js` shrinks by 302 lines.
+- The service worker caches the new file for offline use; the performance budget covers it.
+
+No database, schema, Tally posting or stored-data change.
+
+## v6.200
+
+**Cash pages' code split out of `app.js`** (code organization, no visible change)
+
+- The Cash daily record, summary board, category reports and the Cash Register with Tally cash vouchers, plus the shared amount parser, move unchanged from `src/app.js` into the new `src/cash.js`, loaded after `collection.js` and before `cashbook.js`. `app.js` shrinks by 661 lines.
+- The service worker caches the new file for offline use; the performance budget covers it.
+
+No database, schema, Tally posting or stored-data change.
+
+## v6.199
+
+**Distribution Collection code split out of `app.js`** (code organization, no visible change)
+
+- The Distribution Collection module (daily record, approval, summary, report, parties) and the shared A4 report-sheet helpers move unchanged from `src/app.js` into the new `src/collection.js`, loaded right after `app.js`. `app.js` shrinks by 884 lines.
+- The service worker caches the new file for offline use; the performance budget covers it.
+
+No database, schema or stored-data change.
+
+## v6.198
+
+**App code moved to `src/`** (repository structure, no visible change)
+
+- `app.js`, `i18n.js`, `inv.js`, `tally.js`, `cashbook.js`, `cheque-verification.js`, `style.css`, `inv.css`, `cashbook.css` and `tally.css` now live in `src/`. `index.html`, the service worker's offline list and install check, and the app's own version detection point at the new paths in the same release.
+- `index.html`, `sw.js`, `config.js` and `manifest.json` stay at the root.
+- The app looks and works the same; phones update to v6.198 the usual way.
+
+No database, schema or stored-data change.
+
+## v6.197
+
+**App icons moved to `assets/icons/`** (repository structure, no visible change)
+
+- `icon.svg`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `badge-96.png` and `favicon-32.png` now live in `assets/icons/`. Every reference moved with them: the page head, the PWA manifest, the service worker's offline list, notification icons, the sign-in and sidebar logo, and report headers.
+- `favicon.ico` and `apple-touch-icon.png` stay at the root, because browsers and iOS request them there by default.
+- The app looks and works the same. Installed apps pick up the new icon paths with this update.
+
+No database, schema or stored-data change.
+
+## v6.196
+
+**Collection Entry list toolbar: wider search, fits any panel width** (frontend only)
+
+- The search box now gets all the room left after the tabs, instead of being squeezed. Tabs are slightly more compact.
+- The toolbar follows the width of the list panel, not the screen: wide panel = tabs, search and View / Export on one line; narrower panel = tabs on the first line, search and View / Export together on the second; phones keep their own layout.
+
+No database, schema or stored-data change.
+
+## v6.195
+
+**Collection Entry polish** (frontend only)
+
+- After you pick an Account, the box shows `CODE (HOLDER)`, e.g. `DBBL-017 (NABIAD DISTRIBUTION LTD)`. The saved account is still the plain code, so lists, chips and Tally mapping are unchanged.
+- The list toolbar (All / Pending / Approved / Cancelled, search, View / Export) stays on one line on wide screens, with a smaller search box.
+
+No database, schema or stored-data change.
+
+## v6.194
+
+**Editable item rates on inventory orders** (frontend only)
+
+- In the Niramoy / Distribution order form every item line has a **carton rate** and a **piece rate**. Type either one: the other follows (pieces per carton come from the item name, e.g. `-30p`, `-144p`). Items without a pieces count keep the carton rate only.
+- Use it for offer, slab or party rates. A rate that differs from the item's standard rate is highlighted, shows the standard rate under it, and **↺** puts the standard rate back.
+- **Who can change a line rate:** anyone who can save that order, i.e. Admin, and Staff with Inventory *Entry* (new orders) or *Edit* (existing orders) access. Boss stays read-only. Month locks and the cancelled-order rule still apply. The standard rate in **Items & rates** stays Admin-only.
+- The same applies to the rate box in Quick entry.
+- Saved orders keep their line rates; order value is still calculated by the database from quantity × rate. Changes appear in the audit log as before.
+- New `tools/inventory-rate-test.js` (runs in CI) and made-up inventory demo data.
+
+No database, schema or stored-data change: the order line already stored its own rate.
+
+## v6.193
+
+**Release: What's new, system status and automated UI testing** (frontend only)
+
+- **What's new panel.** Shown once after each release on the dashboard (never over a half-filled form). Reopen it any time from **Settings → App & data**, the Ctrl K search ("what's new") or **Shift N**.
+- **Settings → App & data** shows the exact version and release date, and whether offline mode is ready on this device.
+- **Ctrl K search** also finds *What's new* and *Keyboard shortcuts*.
+- Includes v6.192: skip-to-content button, screen-reader announcements for page changes and messages, `?` keyboard shortcut help.
+- **Automated UI smoke test** (`tools/ui-smoke-test.js`, runs in CI): demo mode with made-up sample data, every page for Admin, Staff and Boss, at phone (390 px) and desktop (1366 px) width, light and dark, বাংলা and English. It fails on any script error, failed request or sideways page scroll. 576 page views, 0 problems.
+- **Release workflow**: a GitHub Release is created automatically for each new version on `main`; existing tags are never overwritten.
+- README brought up to date (version, checks, releases).
+
+Not changed: database schema, Supabase settings, Tally posting, the Windows Bridge, backups, and stored data. No migration is needed.
+
+## v6.192
+
+- Skip-to-content button and `main` landmark; route changes announced to screen readers.
+- Toasts announce themselves (`role=alert` for errors, `status` otherwise).
+- `?` opens a keyboard shortcut help dialog.
+
+## v6.104 – v6.191
+
+See the release notes table in the README and the merged pull requests (#94 – #174).

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Performance guard (runs in CI): gzip size budgets for the files every user downloads, plus three code-shape checks
+that protect the v6.175-6.177 fixes from being undone by accident. Raise a budget only on purpose, with a measurement."""
+import gzip, pathlib, re, sys
+root = pathlib.Path(__file__).resolve().parent.parent
+src = root / "src"   # app JS/CSS live in src/ since v6.198
+BUDGET_GZ = {"boot-theme.js": 1_500, "app.js": 290_000, "audit.js": 26_000, "collection.js": 40_000, "parties.js": 16_000, "sales.js": 6_000, "sales-login.js": 6_000, "sales-entry.js": 14_000, "party-requests.js": 11_000, "pl.js": 16_000, "cash.js": 32_000, "reports.js": 20_000, "inv.js": 80_000, "cashbook.js": 36_000, "tally.js": 36_000, "reconcile.js": 20_000, "i18n.js": 40_000, "pulsoicon.js": 14_000, "style.css": 60_000, "tally.css": 14_000, "pulsoicon.css": 3_000, "admin.css": 8_000, "entry.css": 6_000, "dash.css": 6_000, "tone.css": 4_000}
+bad = []
+for f, cap in BUDGET_GZ.items():
+    p = src / f
+    if not p.exists(): bad.append(f"{f}: not found in src/ (budgeted file moved or renamed?)"); continue
+    n = len(gzip.compress(p.read_bytes(), 9))
+    print(f"{f:14s} {n:>8,d} B gz  (budget {cap:,d})")
+    if n > cap: bad.append(f"{f}: {n:,d} B gz is over the {cap:,d} B budget")
+app = (src / "app.js").read_text(encoding="utf-8"); tally = (src / "tally.js").read_text(encoding="utf-8")
+if not re.search(r"function saveCache\(\)\s*{[^}]*setTimeout\(saveCacheNow", app): bad.append("app.js: saveCache() must stay debounced (setTimeout -> saveCacheNow)")
+if "quietReload(" not in app: bad.append("app.js: the 30 s refresh must use quietReload (redraw only on change)")
+if not re.search(r"const tdRpc = \(name, args\)", tally) or "tdFly" not in tally: bad.append("tally.js: Tally reads must go through tdRpc (single-flight + short cache)")
+if re.search(r'\bsb\.rpc\("tally_(overview|voucher_filters|sync_health|recon_shared|recon_coverage|recon_changes)"', tally): bad.append("tally.js: dashboard summaries must not call sb.rpc directly (use tdRpc)")
+if bad:
+    print("\n".join("FAIL " + b for b in bad)); sys.exit(1)
+print("perf budget OK")
