@@ -232,5 +232,62 @@ begin
 end $function$;
 REVOKE EXECUTE ON FUNCTION public.admin_view_as_scope(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_view_as_scope(uuid) TO authenticated;
+
+-- Transactional acceptance: no test account or test audit entries persist.
+SAVEPOINT coo_rpc_acceptance;
+DO $
+DECLARE sid uuid;
+BEGIN
+ SELECT s.id INTO sid FROM auth.sessions s
+ JOIN public.profiles p ON p.id=s.user_id
+ WHERE p.id='a5109221-2117-44ef-be69-2b4e685b14e3' AND p.active AND p.role='admin'
+ AND (s.not_after IS NULL OR s.not_after>now())
+ ORDER BY s.created_at DESC LIMIT 1;
+ IF sid IS NULL THEN RAISE EXCEPTION 'No active COO admin session for acceptance'; END IF;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub','a5109221-2117-44ef-be69-2b4e685b14e3','role','authenticated','aal','aal2','session_id',sid)::text,true);
+END $;
+SET LOCAL ROLE authenticated;
+DO $
+DECLARE uid uuid; em text := 'coo-qa-'||gen_random_uuid()::text||'@example.invalid';
+BEGIN
+ IF public.my_role() IS DISTINCT FROM 'admin' THEN RAISE EXCEPTION 'Admin role test failed'; END IF;
+ PERFORM public.admin_login_status();
+ BEGIN
+  PERFORM public.admin_set_password('1409e217-2b38-415e-a9e9-92d750f0687a','not-a-real-password');
+  RAISE EXCEPTION 'Historical protection failed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ uid := public.admin_create_user(em,gen_random_uuid()::text,'COO QA rollback','staff');
+ IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=uid AND role='staff' AND active) THEN RAISE EXCEPTION 'Create profile test failed'; END IF;
+ PERFORM public.admin_set_password(uid,gen_random_uuid()::text);
+ PERFORM public.admin_set_email(uid,'changed-'||em);
+ PERFORM public.admin_set_avatar(uid,NULL);
+ PERFORM public.admin_view_as_scope(uid);
+ PERFORM public.admin_log_view_as(uid,'view_as_start');
+ PERFORM public.admin_log_view_as(uid,'view_as_end');
+ PERFORM public.admin_revoke_sessions(uid,NULL);
+ PERFORM public.admin_reset_login_verification(uid,'email');
+ UPDATE public.profiles SET active=false WHERE id=uid;
+ IF NOT EXISTS(SELECT 1 FROM public.profiles WHERE id=uid AND NOT active) THEN RAISE EXCEPTION 'Deactivate test failed'; END IF;
+ PERFORM public.admin_delete_user(uid);
+ IF EXISTS(SELECT 1 FROM public.profiles WHERE id=uid) THEN RAISE EXCEPTION 'Delete test failed'; END IF;
+END $;
+RESET ROLE;
+ROLLBACK TO SAVEPOINT coo_rpc_acceptance;
+-- No-session caller must be rejected even with forged role/aal claims.
+SAVEPOINT coo_rpc_negative;
+SET LOCAL request.jwt.claims='{"sub":"a5109221-2117-44ef-be69-2b4e685b14e3","role":"authenticated","aal":"aal2"}';
+SET LOCAL ROLE authenticated;
+DO $
+BEGIN
+ BEGIN
+  PERFORM public.admin_login_status();
+  RAISE EXCEPTION 'No-session denial test failed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+END $;
+RESET ROLE;
+ROLLBACK TO SAVEPOINT coo_rpc_negative;
+
 NOTIFY pgrst, 'reload schema';
 COMMIT;
