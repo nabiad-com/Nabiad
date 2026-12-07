@@ -34,7 +34,7 @@ class App(tk.Tk):
 
         f = ttk.LabelFrame(top, text="1. Tally")
         f.pack(fill="x", **PAD)
-        self.url = tk.StringVar(value="http://localhost:9000")
+        self.url = tk.StringVar(value="http://127.0.0.1:9000")
         ttk.Label(f, text="Tally address").grid(row=0, column=0, sticky="w", **PAD)
         ttk.Entry(f, textvariable=self.url, width=28).grid(row=0, column=1, sticky="w", **PAD)
         ttk.Button(f, text="Check Tally", command=lambda: self._bg(self.check_tally)).grid(row=0, column=2, **PAD)
