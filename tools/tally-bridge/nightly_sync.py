@@ -32,7 +32,7 @@ POSTING_LOCK = os.path.join(HERE, "distribution_posting.lock")
 STOP_FLAG = os.path.join(HERE, "nightly_stop.flag")
 SCHEDULE_STATE = os.path.join(HERE, "schedule_state.json")
 SCHEDULE_REVISION = 2  # raise when the way the task is created changes; the app then asks for one click on "Install schedule"
-TASK_NAME = "NabiadBridgeNightly"
+TASK_NAME = "NabiadCOOBridgeNightly"
 CREATE_NO_WINDOW = 0x08000000
 
 
