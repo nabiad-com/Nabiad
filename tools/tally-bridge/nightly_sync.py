@@ -179,6 +179,9 @@ def load_cfg():
 
 def write_config(companies, start_dates, tally_url, supabase_url, anon_key, default_start="2023-01-01"):
     """Create or update config.json from the setup window. Existing keys (e.g. intercompany_ledgers) are kept."""
+    from coo_boundary import require_coo_url, require_local_tally
+    require_coo_url(supabase_url)
+    require_local_tally(tally_url)
     cfg = load_cfg() if os.path.exists(CONFIG) else {}
     cfg.update({"tally_url": tally_url, "supabase_url": supabase_url.rstrip("/"), "supabase_anon_key": anon_key,
                 "companies": list(companies), "use_selected_company": []})
@@ -196,6 +199,8 @@ def write_config(companies, start_dates, tally_url, supabase_url, anon_key, defa
 
 # ---------------------------------------------------------------- Tally (read-only, standard reports only)
 def tally_port(url):
+    from coo_boundary import require_local_tally
+    require_local_tally(url)
     p = urllib.parse.urlparse(url)
     return p.hostname or "localhost", p.port or 9000
 
