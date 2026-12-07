@@ -1,3 +1,9 @@
+# Current COO migration note — 2026-12-07
+
+The historical import note below describes the initial source snapshot, not today's live state. COO hosting, dedicated database snapshot and sign-in have since been established. Demo access is disabled. See README.md and COO-ISOLATION.md for the authoritative current status. Full staff handover and independent Tally acceptance are still pending; no original environment fallback.
+
+## Historical import record
+
 # COO independent snapshot
 
 Source: ruhulaminrevens/nabiad, commit 43c3d4c65c93831b2c7dfa56c6d954e2f0dddec4.
