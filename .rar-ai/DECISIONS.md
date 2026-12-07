@@ -1,3 +1,9 @@
+# COO decision boundary — 2026-12-07
+
+All entries below were inherited from the source snapshot. They are historical engineering context only, not COO operational approvals. The owner rule in docs/COO-ISOLATION.md supersedes any conflicting target, deployment, posting, backup, repository or automation instruction. No original project operations. COO activation needs its own evidence and authorization.
+
+## Historical inherited decisions
+
 # Decision log
 Record only approved durable decisions. Include date UTC, ID, decision, rationale, consequences, owner and evidence/PR. Do not erase history; supersede with new entries.
 
