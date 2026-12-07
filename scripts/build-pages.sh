@@ -11,6 +11,25 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 for f in "${FILES[@]}"; do cp -p "$f" "$OUT/"; done
 for d in "${DIRS[@]}"; do cp -pR "$d" "$OUT/"; done
 
+# COO-only build-time public configuration. No secret keys in browser assets.
+if [[ -n "${COO_SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
+  node - "$OUT/config.js" <<'NODE'
+const fs = require('node:fs');
+const vm = require('node:vm');
+const file = process.argv[2];
+const key = process.env.COO_SUPABASE_PUBLISHABLE_KEY;
+if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) throw new Error('COO publishable key required');
+const context = { window: {} };
+vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);
+const cfg = context.window.NABIAD_CONFIG;
+if (!cfg || cfg.ALLOW_DEMO !== false || cfg.SUPABASE_URL || cfg.SUPABASE_ANON_KEY) throw new Error('Unexpected COO configuration baseline');
+cfg.SUPABASE_URL = 'https://qllipgerovlypjokfvpx.supabase.co';
+cfg.SUPABASE_ANON_KEY = key;
+fs.writeFileSync(file, 'window.NABIAD_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';\n');
+NODE
+fi
+
+
 fail=0
 # 1. every script, stylesheet and icon index.html names must be in the site
 for u in $(grep -oE '(src|href)="[^"#:]+"' index.html | sed -E 's/^(src|href)="//; s/"$//; s/\?.*$//' | sort -u); do
