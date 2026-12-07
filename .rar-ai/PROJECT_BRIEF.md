@@ -1,3 +1,9 @@
+# COO project brief — authoritative override (2026-12-07)
+
+Repository: nabiad-com/Nabiad; default branch: main; app: https://coo.nabiad.com; dedicated Supabase project: qllipgerovlypjokfvpx; Cloudflare Pages. Source release 6.252-coo.1. This is the separate COO environment. The original system is out of scope. Read docs/COO-ISOLATION.md and README.md first. No historical automation approvals, production targets or operational settings below apply to COO. Tally posting and party ledger creation are disabled pending independent workstation acceptance.
+
+## Historical inherited reference (not operative instructions)
+
 # Project brief
 
 - Repository: `ruhulaminrevens/nabiad`
