@@ -5822,7 +5822,7 @@ function mfaGate(known) {
 }
 async function mfaEnrollModal(done) {
   const en = LANG === "en";
-  let r; try { r = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Nabiad " + Date.now().toString(36) }); if (r.error) throw r.error; } catch (e) { return toast(e.message || String(e), "err"); }
+  let r; try { r = await sb.auth.mfa.enroll({ factorType: "totp", issuer: "coo.nabiad.com", friendlyName: "NABIAD COO " + Date.now().toString(36) }); if (r.error) throw r.error; } catch (e) { return toast(e.message || String(e), "err"); }
   const d = r.data; let fin = false;
   modal(`<h2>🔐 ${en ? "Turn on 2FA" : "2FA চালু করুন"}</h2>
     <ol class="mut sm" style="margin:0 0 10px 18px;line-height:1.7"><li>${en ? "Install Google Authenticator / Microsoft Authenticator on your phone." : "ফোনে Google Authenticator বা Microsoft Authenticator ইনস্টল করুন।"}</li><li>${en ? "Scan this QR code (or type the key)." : "এই QR কোড স্ক্যান করুন (বা নিচের কী টাইপ করুন)।"}</li><li>${en ? "Enter the 6-digit code it shows." : "অ্যাপে যে ৬ অঙ্কের কোড দেখায় তা নিচে দিন।"}</li></ol>
@@ -5893,7 +5893,7 @@ function mfaForceEnroll() {
     try {
       const all = (await sb.auth.mfa.listFactors()).data?.all || [];
       for (const f of all) if (f.factor_type === "totp" && f.status !== "verified") { try { await sb.auth.mfa.unenroll({ factorId: f.id }); } catch { } }
-      const r = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Nabiad " + Date.now().toString(36) }); if (r.error) throw r.error; d = r.data;
+      const r = await sb.auth.mfa.enroll({ factorType: "totp", issuer: "coo.nabiad.com", friendlyName: "NABIAD COO " + Date.now().toString(36) }); if (r.error) throw r.error; d = r.data;
     } catch (e) { console.warn("mfa enroll", e); return mfaBlocked(!navigator.onLine); }   // 2FA is required for this role: do not continue without it
     $("#app").innerHTML = `<div class="login"><div class="card lkc"><div class="logo" style="margin:0 auto 10px"><img src="assets/icons/icon.svg" alt="Nabiad"></div><h2>🔐 ${en ? "2FA is required for your role" : "আপনার রোলের জন্য 2FA বাধ্যতামূলক"}</h2>
       <ol class="mut sm" style="margin:8px 0 10px 18px;line-height:1.7;text-align:left"><li>${en ? "Install Google Authenticator or Microsoft Authenticator on your phone." : "ফোনে Google Authenticator বা Microsoft Authenticator ইনস্টল করুন।"}</li><li>${en ? "Scan this QR code (or type the key)." : "এই QR কোড স্ক্যান করুন (বা নিচের কী টাইপ করুন)।"}</li><li>${en ? "Enter the 6-digit code it shows." : "অ্যাপে যে ৬ অঙ্কের কোড দেখাবে সেটি দিন।"}</li></ol>
