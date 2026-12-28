@@ -602,7 +602,7 @@ const SbAPI = {
   async dataKey() { const { data, error } = await sb.from("app_secrets").select("v").eq("k", "data_key").maybeSingle(); if (error || !data) throw new Error("ডাটা কী পাওয়া যায়নি"); return data.v; },
   async setModuleAccess(id, config) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_module_access", {target_id:id, config}); if (error) throw error; },
   async users() { const { data, error } = await sb.from("profiles").select("*").order("role"); if (error) throw error; return (data || []).filter(u => !COO_HISTORICAL_USERS.has(u.id)); },
-  async updateProfile(id, p) { cooAssertManageable(id); const { error } = await sb.from("profiles").update(p).eq("id", id); if (error) throw userErr(error); },
+  async updateProfile(id, p) { cooAssertManageable(id); const { data, error } = await sb.from("profiles").update(p).eq("id", id).select("id"); if (error) throw userErr(error); if (!Array.isArray(data) || data.length !== 1 || data[0].id !== id) throw writeDenied(); },
   async createUser(email, password, name, role) { const { data, error } = await sb.rpc("admin_create_user", { p_email: email, p_password: password, p_name: name, p_role: role }); if (error) throw userErr(error); return data; },
   async setUserPassword(id, password) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_password", { p_user: id, p_password: password }); if (error) throw userErr(error); },
   async avatars() { const { data, error } = await sb.from("user_avatars").select("user_id,img"); if (error) throw error; return Object.fromEntries((data || []).map(r => [r.user_id, r.img])); },

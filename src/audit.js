@@ -562,11 +562,11 @@ Object.assign(SbAPI, {
   async userLogins() { const { data, error } = await sb.rpc("user_logins"); if (error) throw error; return data; },
   async verifyPassword(p) { const { data, error } = await sb.rpc("verify_my_password", { p }); if (error) throw error; return !!data; },
   async userSec() { const { data, error } = await sb.rpc("admin_user_security"); if (error) throw error; return data || []; },
-  async userSessions(id) { const { data, error } = await sb.rpc("admin_sessions", { p_user: id }); if (error) throw error; return data || []; },
-  async revokeSessions(id, sid) { const { data, error } = await sb.rpc("admin_revoke_sessions", { p_user: id, p_session: sid || null }); if (error) throw error; return data; },
-  async reset2fa(id) { const { error } = await sb.rpc("admin_reset_2fa", { p_user: id }); if (error) throw error; },
-  async setUserEmail(id, e) { const { error } = await sb.rpc("admin_set_email", { p_user: id, p_email: e }); if (error) throw error; },
-  async deleteUser(id) { const { error } = await sb.rpc("admin_delete_user", { p_user: id }); if (error) throw error; },
+  async userSessions(id) { cooAssertManageable(id); const { data, error } = await sb.rpc("admin_sessions", { p_user: id }); if (error) throw error; return data || []; },
+  async revokeSessions(id, sid) { cooAssertManageable(id); const { data, error } = await sb.rpc("admin_revoke_sessions", { p_user: id, p_session: sid || null }); if (error) throw error; return data; },
+  async reset2fa(id) { cooAssertManageable(id); const { error } = await sb.rpc("admin_reset_2fa", { p_user: id }); if (error) throw error; },
+  async setUserEmail(id, e) { cooAssertManageable(id); const { error } = await sb.rpc("admin_set_email", { p_user: id, p_email: e }); if (error) throw error; },
+  async deleteUser(id) { cooAssertManageable(id); const { error } = await sb.rpc("admin_delete_user", { p_user: id }); if (error) throw error; },
   async userActivity(id) { const { data, error } = await sb.from("audit_log").select("*").eq("user_id", id).order("at", { ascending: false }).limit(25); if (error) throw error; return data || []; },
   async pushMine() { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (!sub) return null; const { data } = await sb.from("push_subs").select("summary").eq("endpoint", sub.endpoint).maybeSingle(); return { sub, row: data }; },
   async pushOn(sub) { const j = sub.toJSON(), { data: { user } } = await sb.auth.getUser(); const { error } = await sb.from("push_subs").upsert({ user_id: user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 160), summary: true }, { onConflict: "endpoint" }); if (error) throw error; },
@@ -748,10 +748,9 @@ function viewAsApplyScope(scope) {
   /* names first, so rows that carry only a party name match too */
   API.dparties().catch(() => { });
 }
-const scopeMissing = e => /admin_view_as_scope|PGRST202|schema cache|does not exist/i.test(`${e?.code || ""} ${e?.message || ""}`);
 Object.assign(SbAPI, {
-  async viewAsScope(id) { const { data, error } = await (VA?.sb || sb).rpc("admin_view_as_scope", { p_target: id }); if (error) { if (scopeMissing(error)) return { scoped: false }; throw error; } return data || { scoped: false }; },
-  async setSalesPerson(id, personId) { const { data, error } = await sb.from("profiles").update({ sales_person_id: personId }).eq("id", id).select("id"); if (error) throw error; if (!data?.length) throw writeDenied(); }
+  async viewAsScope(id) { const { data, error } = await (VA?.sb || sb).rpc("admin_view_as_scope", { p_target: id }); if (error) throw error; if (!data || typeof data.scoped !== "boolean") throw new Error("Invalid admin scope response"); return data; },
+  async setSalesPerson(id, personId) { cooAssertManageable(id); const { data, error } = await sb.from("profiles").update({ sales_person_id: personId }).eq("id", id).select("id"); if (error) throw error; if (!data?.length) throw writeDenied(); }
 });
 Object.assign(DemoAPI, {
   async viewAsScope(id) {
