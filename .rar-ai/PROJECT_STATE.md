@@ -8,6 +8,11 @@
 - Full handover NOT APPROVED. Read docs/COO-ISOLATION.md. Staff may only receive owner-authorized limited COO access.
 - No new paid service. No original environment action. No source version bump for documentation.
 
+## Pending Admin recovery review branch (2026-12-28)
+
+- Task: [coo-admin-hardening](tasks/coo-admin-hardening.md), base c8261730f80833889cd9b3c9a11ca37c46a84fb2, branch `ai/coo-admin-hardening-functional-recovery`.
+- Candidate implementation and 14 offline checks are recorded in the task; no migration applied, no merge/deployment. PostgreSQL/Auth/RLS and live acceptance remain pending; do not treat this branch as the deployed baseline.
+
 ## Historical inherited checkpoint (not operative instructions or current evidence)
 
 # Project checkpoint
