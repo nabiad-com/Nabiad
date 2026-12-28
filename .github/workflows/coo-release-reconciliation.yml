@@ -110,8 +110,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rel-db"
           docker run -d --name coo-rel-pg --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$GITHUB_WORKSPACE:/repo:ro" postgres:16-bookworm
           trap 'docker rm -fv coo-rel-pg >/dev/null 2>&1 || true' EXIT
-          for i in $(seq 1 60); do docker exec coo-rel-pg pg_isready -U postgres && break; sleep 1; done
-          docker exec -e PGUSER=postgres coo-rel-pg bash /repo/tests/db/run.sh 2>&1 | tee "$RUNNER_TEMP/rel-db/regression-db.log"
+          for i in $(seq 1 60); do docker exec coo-rel-pg pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
+          docker exec coo-rel-pg pg_isready -h 127.0.0.1 -U postgres
+          docker exec -e PGHOST=127.0.0.1 -e PGUSER=postgres coo-rel-pg bash /repo/tests/db/run.sh 2>&1 | tee "$RUNNER_TEMP/rel-db/regression-db.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
