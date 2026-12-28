@@ -39,7 +39,7 @@ async function run(){
  await deny(owner.from('sales_group_access').insert({user_id:sales.id,company:'Synthetic Co',grp:'A'}),'direct sales grant blocked');
  await deny(owner.from('user_avatars').upsert({user_id:staff.id,img:'fake'}),'direct avatar write blocked');
  ok(await rpc('admin_set_avatar',{p_user:staff.id,a:'data:image/png;base64,AA=='}));ok(await rpc('admin_set_avatar',{p_user:staff.id,a:null}));pass('avatar set/remove via guarded RPC');
- ok(await rpc('admin_set_module_access',{target_id:staff.id,config:{accounts:{read:true}}}));await deny(rpc('admin_set_module_access',{target_id:staff.id,config:[]}), 'invalid module access rejected');pass('module access mutation');
+ ok(await rpc('admin_set_module_access',{target_id:staff.id,config:{bank:{entry:true,edit:false}}}));await deny(rpc('admin_set_module_access',{target_id:staff.id,config:[]}), 'invalid module access rejected');await deny(rpc('admin_set_module_access',{target_id:staff.id,config:{accounts:{read:true}}}), 'unknown module access rejected');pass('module access mutation');
  ok(await rpc('admin_set_login_policy',{p_email:false,p_phone:false,p_2fa:false}));assert.ok(Array.isArray(ok(await rpc('admin_login_status'))));pass('login policy and sales verification list');
  assert.equal(ok(await rpc('admin_set_sales_groups',{p_user:sales.id,p_company:'Synthetic Co',p_groups:['A','A','B']})),2);const scope=ok(await rpc('admin_view_as_scope',{p_target:sales.id}));assert.equal(scope.scoped,true);ok(await rpc('admin_log_view_as',{p_target:sales.id,p_event:'view_as_start'}));ok(await rpc('admin_log_view_as',{p_target:sales.id,p_event:'view_as_end'}));pass('sales group deduplication, View As scope and audit start/end');
  // Real finance RLS check with entirely synthetic account and cheque.
