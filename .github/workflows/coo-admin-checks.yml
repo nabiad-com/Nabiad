@@ -1,4 +1,4 @@
-name: COO Admin offline checks
+name: COO Admin isolated checks
 on:
   pull_request:
     paths:
@@ -6,6 +6,7 @@ on:
       - 'src/audit.js'
       - 'database/coo_admin_rpc_hardening.sql'
       - 'tests/unit/coo-admin-hardening-test.js'
+      - 'tests/db/coo-admin-*'
       - '.github/workflows/coo-admin-checks.yml'
 permissions:
   contents: read
@@ -22,3 +23,12 @@ jobs:
           node --check src/app.js
           node --check src/audit.js
           node tests/unit/coo-admin-hardening-test.js
+  synthetic-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute PostgreSQL fixture and authorization cases (network disabled)
+        run: bash tests/db/coo-admin-ci.sh

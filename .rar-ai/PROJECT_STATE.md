@@ -13,6 +13,10 @@
 - Task: [coo-admin-hardening](tasks/coo-admin-hardening.md), base c8261730f80833889cd9b3c9a11ca37c46a84fb2, branch `ai/coo-admin-hardening-functional-recovery`.
 - Candidate implementation and 14 offline checks are recorded in the task; no migration applied, no merge/deployment. PostgreSQL/Auth/RLS and live acceptance remain pending; do not treat this branch as the deployed baseline.
 
+## Isolated Admin acceptance follow-up — 2026-12-28
+
+- PR #4, prior commit ebe20d8c6ea21d2e5290d27dea439490646a9f22: offline CI success observed; now adds a no-network PostgreSQL fixture runner and SQL security corrections. No production migration, merge or deployment. Check PR head CI for actual fixture execution, not a release claim. Managed Auth/PostgREST and full live acceptance still pending.
+
 ## Historical inherited checkpoint (not operative instructions or current evidence)
 
 # Project checkpoint

@@ -49,3 +49,10 @@ First provision a separate disposable Supabase stack, confirm actual schema and 
 
 ## Checkpoint
 Offline implementation and tests recorded on this branch; PR and CI to be verified externally. Main, production, Bridge and Tally unchanged. Not a release or a database acceptance claim.
+
+## Isolated execution follow-up (2026-12-28)
+- Owner authorized PR #4 synthetic database validation, fixes and CI only. Base of follow-up: ebe20d8c6ea21d2e5290d27dea439490646a9f22. No production migration, merge, deployment or Tally.
+- GitHub-hosted standard runner creates a new network-disabled PostgreSQL 16 container, no published ports or credentials from secrets. Test-only copy swaps all eight account anchors and email for fictional identities. Wrong-target negative test verifies transaction abort. Container/volume cleanup runs on exit. No production connection string is accepted.
+- Fixtures reproduce the repository's relevant profile/audit/RLS tables, Auth columns and synthetic claims. They are minimal analogs, not the managed GoTrue schema, signed JWT validation, PostgREST, or full finance schema. Never promote the fixture or the sanitized SQL into production.
+- Additional source review corrections: direct module-access JSON validation, session revocation when sales verification is reset, and all-session revocation on MFA reset (including current session). Runtime evidence must come from this PR's synthetic-postgres check; not yet observed at commit creation.
+- Remaining release gates: compare actual isolated Supabase Auth schema and grants, test GoTrue provisioning/login/refresh/MFA with genuine issued test JWTs and PostgREST; full finance regressions and production approval. A passing fixture cannot establish production compatibility.

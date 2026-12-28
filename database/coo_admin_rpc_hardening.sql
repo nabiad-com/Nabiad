@@ -68,6 +68,10 @@ BEGIN
   IF NEW.email IS DISTINCT FROM OLD.email AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = OLD.id AND u.email IS NOT DISTINCT FROM NEW.email) THEN
     RAISE EXCEPTION 'Use the guarded email RPC' USING ERRCODE = '42501';
   END IF;
+  IF NEW.module_access IS DISTINCT FROM OLD.module_access AND NEW.module_access IS NOT NULL
+     AND (jsonb_typeof(NEW.module_access) <> 'object' OR octet_length(NEW.module_access::text) > 32768) THEN
+    RAISE EXCEPTION 'bad_module_access' USING ERRCODE = '22023';
+  END IF;
   IF (OLD.active IS TRUE AND NEW.active IS FALSE) OR NEW.role IS DISTINCT FROM OLD.role THEN
     DELETE FROM auth.sessions WHERE user_id = OLD.id;
   END IF;
@@ -198,6 +202,7 @@ begin
   if p_what = 'email' then delete from public.login_verifications where user_id = p_user;
   elsif p_what = 'phone' then update auth.users set phone = null, phone_confirmed_at = null, phone_change = '', phone_change_token = '' where id = p_user;
   else raise exception 'bad_kind'; end if;
+  DELETE FROM auth.sessions WHERE user_id = p_user;
   insert into public.audit_log(user_name, tbl, action, row_key, new)
     values ((select name from public.profiles where id = auth.uid()), 'users', 'update', p_user::text, jsonb_build_object('event', 'login_verification_reset', 'what', p_what));
   return true;
@@ -379,7 +384,7 @@ begin
   PERFORM public.coo_admin_target(p_user);
   select email into em from public.profiles where id = p_user; if em is null then raise exception 'no_user'; end if;
   delete from auth.mfa_factors where user_id = p_user;
-  delete from auth.sessions where user_id = p_user and p_user <> auth.uid();
+  delete from auth.sessions where user_id = p_user;
   insert into public.audit_log(user_name,tbl,action,row_key,new) values ((select name from public.profiles where id = auth.uid()),'users','update',em,jsonb_build_object('event','2fa_reset'));
 end; $$;
 REVOKE EXECUTE ON FUNCTION public.admin_reset_2fa(uuid) FROM PUBLIC, anon;
