@@ -17,7 +17,7 @@
     const {data,error}=await sb.rpc(name,args);
     if(identity()!==uid) throw Error("Session changed. Sign in again.");
     if(error) {
-      if(error.code==="40001") throw Error("Another user saved changes. Close this form, reload the page, and review before saving again.");
+      if(error.code==="PT409"||error.code==="40001") throw Error("Another user saved changes. Close this form, reload the page, and review before saving again.");
       if(error.code==="42501") throw Error("Manufacturing access denied. Ask the COO Admin to review your permission or MFA session.");
       throw Error(String(error.message||"Manufacturing request failed."));
     }

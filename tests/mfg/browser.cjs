@@ -33,7 +33,8 @@ exports.run=async({url,key,admin,session,staff,snap,pass})=>{
     fs.readFile(file,(e,d)=>{if(e){res.writeHead(404);return res.end();}res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(d);});
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true}),errors=[];
+  const origin='http://127.0.0.1:'+server.address().port,errors=[];let browser;
+  try{browser=await chromium.launch({headless:true});}catch(e){await new Promise(r=>server.close(r));throw e;}
   const context=async(role,s,viewport)=>{
     const ctx=await browser.newContext({viewport,serviceWorkers:'block',locale:'en-US'});
     await ctx.route('**/*',r=>{const u=new URL(r.request().url());return [origin,url].includes(u.origin)||['data:','blob:'].includes(u.protocol)?r.continue():r.abort();});

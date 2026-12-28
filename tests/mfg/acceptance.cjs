@@ -72,8 +72,19 @@ async function run(){
   await fails('consumption',{...issue,rate:1},'forged issue rate rejected');
   const rev=(await snap(admin.c)).revision;
   const incoming=[issue,{...issue,id:'I-02'}];
-  const outcomes=await Promise.all(incoming.map(row=>admin.c.rpc('coo_mfg_save',args('consumption',row,rev))));
-  assert.equal(outcomes.filter(r=>!r.error).length,1);assert.equal(outcomes.filter(r=>r.error?.code==='40001').length,1);pass('concurrent same revision exactly one write');
+  // Independent simultaneous HTTP requests bypass the SDK's per-session locks.
+  const request=async row=>{
+    const response=await fetch(url+'/rest/v1/rpc/coo_mfg_save',{
+      method:'POST',headers:{apikey:key,Authorization:'Bearer '+adminSession.access_token,'Content-Type':'application/json'},
+      body:JSON.stringify(args('consumption',row,rev)),signal:AbortSignal.timeout(20000)
+    });
+    let body;try{body=await response.json();}catch{body={};}
+    return {ok:response.ok,status:response.status,code:body.code};
+  };
+  const outcomes=await Promise.all(incoming.map(request));
+  console.log('Concurrent RPC outcomes: '+JSON.stringify(outcomes));
+  assert.equal(outcomes.filter(r=>r.ok).length,1,'exactly one success');
+  assert.equal(outcomes.filter(r=>r.status===409&&r.code==='PT409').length,1,'exactly one stale revision 409');pass('concurrent same revision exactly one write');
   const s=await snap(admin.c), winner=s.data.consumption[0];assert.equal(s.data.consumption.length,1);
   await fails('consumption',{...issue,id:'I-RETRY'},'retry cannot over-issue stock');
   await save('consumption',{id:'I-BINDER',order:'PO-01',material:'RM-02',qty:20,rate:10});

@@ -177,7 +177,7 @@ begin
   select rev into rev_now from coo_mfg.revision where singleton for update;
   -- Recheck after waiting on another writer / permission revocation.
   perform coo_mfg.require_access(true);
-  if p_expected_revision is distinct from rev_now then raise exception 'manufacturing_stale_revision' using errcode='40001'; end if;
+  if p_expected_revision is distinct from rev_now then raise exception 'manufacturing_stale_revision' using errcode='PT409'; end if;
   if p_kind='factories' then perform coo_mfg.validate_json(p_row,array['id','name','location','status'],'{}');
   elsif p_kind='lines' then perform coo_mfg.validate_json(p_row,array['id','name','factory','product','status'],array['capacity']);
   elsif p_kind='warehouses' then perform coo_mfg.validate_json(p_row,array['id','name','factory','type','status'],'{}');
