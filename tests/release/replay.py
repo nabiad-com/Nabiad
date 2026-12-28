@@ -36,6 +36,9 @@ BEGIN
    EXECUTE FUNCTION public.rls_auto_enable();
  END IF;
 END $bootstrap$;
+""")
+# Separate psql invocation: the probe rollback must not undo the bootstrap.
+sql('-c', """
 BEGIN;
 CREATE TABLE public.coo_fixture_rls_probe(id integer);
 DO $probe$ BEGIN
