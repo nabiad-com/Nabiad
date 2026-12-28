@@ -49,6 +49,22 @@ jobs:
           mkdir -p "$RUNNER_TEMP/coo-mfg-stack"
           cd "$RUNNER_TEMP/coo-mfg-stack"
           supabase init
+          # Enable TOTP only in generated disposable config; never use a remote project.
+          python3 - <<'PYCONF'
+          from pathlib import Path
+          import re, tomllib
+          p = Path("supabase/config.toml")
+          s = p.read_text()
+          match = re.search(r"(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)", s)
+          if not match:
+              raise SystemExit("Generated local config lacks auth.mfa.totp section")
+          section = re.sub(r"(?m)^(enroll_enabled|verify_enabled)\s*=.*$", r"\1 = true", match.group())
+          s = s[:match.start()] + section + s[match.end():]
+          parsed = tomllib.loads(s)["auth"]["mfa"]["totp"]
+          assert parsed["enroll_enabled"] is True and parsed["verify_enabled"] is True
+          p.write_text(s)
+          print("Disposable TOTP enroll and verification enabled")
+          PYCONF
           # No link, remote login, production keys or deployment commands.
           if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/mfg-stack-start.log" 2>&1; then
             echo 'Disposable Supabase start failed. Container statuses:'
