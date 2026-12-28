@@ -95,6 +95,6 @@ CREATE FUNCTION fixture.ok(condition boolean,label text) RETURNS void LANGUAGE p
 CREATE FUNCTION fixture.denied(stmt text, expected text, label text) RETURNS void LANGUAGE plpgsql SET search_path='' AS $$ BEGIN
  BEGIN EXECUTE stmt; EXCEPTION WHEN OTHERS THEN IF SQLSTATE=expected THEN RAISE NOTICE 'PASS %',label; RETURN; END IF; RAISE; END;
  RAISE EXCEPTION 'unexpected success: %',label; END $$;
-CREATE FUNCTION fixture.claim(subject uuid,session uuid,aal text) RETURNS void LANGUAGE plpgsql SET search_path='' AS $ BEGIN PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',subject,'session_id',session,'aal',aal)::text,false); END $;
+CREATE FUNCTION fixture.claim(subject uuid,session uuid,aal text) RETURNS void LANGUAGE plpgsql SET search_path='' AS $claim$ BEGIN PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',subject,'session_id',session,'aal',aal)::text,false); END; $claim$;
 -- Explicit untrusted role grants for calling the invoker assertions.
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA fixture TO anon,authenticated;
