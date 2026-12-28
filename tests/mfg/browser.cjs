@@ -36,12 +36,12 @@ exports.run=async({url,key,admin,session,staff,snap,pass})=>{
   const origin='http://127.0.0.1:'+server.address().port,errors=[];let browser;
   try{browser=await chromium.launch({headless:true});}catch(e){await new Promise(r=>server.close(r));throw e;}
   const context=async(role,s,viewport)=>{
-    const ctx=await browser.newContext({viewport,serviceWorkers:'block',locale:'en-US'});
+    const ctx=await browser.newContext({viewport,serviceWorkers:'block',locale:'en-US',reducedMotion:'reduce'});
     await ctx.route('**/*',r=>{const u=new URL(r.request().url());return [origin,url].includes(u.origin)||['data:','blob:'].includes(u.protocol)?r.continue():r.abort();});
     await ctx.addInitScript(({role,access_token,refresh_token})=>{window.__MFG_TEST_ROLE=role;window.__MFG_TEST_SESSION={access_token,refresh_token};localStorage.setItem('nabiad_lang','en');},{role,access_token:s.access_token,refresh_token:s.refresh_token});
     const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));await p.goto(origin+'/#/mfgdash');await p.locator('.mf-banner').waitFor({timeout:30000});return {ctx,p};
   };
-  const screenshot=async(p,name)=>p.screenshot({path:path.join(out,name+'.png'),fullPage:true});
+  const screenshot=async(p,name)=>p.screenshot({path:path.join(out,name+'.png'),fullPage:p.viewportSize().width>600,animations:'disabled'});
   try{
     const {ctx,p}=await context('admin',session,{width:1440,height:1000});
     assert.equal(await p.locator('[data-g="mfg"] a').count(),12);pass('native sidebar has 12 manufacturing routes');
@@ -49,7 +49,7 @@ exports.run=async({url,key,admin,session,staff,snap,pass})=>{
     await p.locator('#mf-access').click();
     const staffRow=p.locator('#mf-access-list tbody tr').filter({hasText:staff.email});
     await staffRow.locator('select').selectOption('read');
-    await screenshot(p,'07-staff-access');
+    await p.locator('#mf-access-list tbody tr').first().waitFor({state:'visible'});await screenshot(p,'07-staff-access');
     await staffRow.locator('button').click();
     await p.getByText('Manufacturing permission saved',{exact:true}).waitFor();
     assert.equal((await snap(staff.c)).can_write,false);pass('staff permission updated using admin UI');
@@ -76,8 +76,10 @@ exports.run=async({url,key,admin,session,staff,snap,pass})=>{
     await p.locator('[data-k=mfgbom]').click();await p.locator('#mf-add').click();await screenshot(p,'03-bom-editor');await p.locator('#mf-cancel').click();await ctx.close();
     const mobile=await context('admin',session,{width:390,height:844});
     await screenshot(mobile.p,'04-dashboard-mobile');await mobile.p.locator('#more').click();
-    await mobile.p.locator('.s-mfg').waitFor();await screenshot(mobile.p,'05-mobile-more');
-    await mobile.p.locator('a[href="#/mfgorders"]').last().click();await mobile.p.locator('.mf-banner').waitFor();await screenshot(mobile.p,'06-mobile-orders');
+    await mobile.p.locator('.sheet2 .sh-sec').filter({hasText:'Manufacturing'}).scrollIntoViewIfNeeded();await screenshot(mobile.p,'05-mobile-more');
+    await mobile.p.locator('.sheet2 a[href="#/mfgorders"]').click();await mobile.p.locator('.sheet2').waitFor({state:'detached'});await mobile.p.locator('#mf-results').waitFor();await screenshot(mobile.p,'06-mobile-orders');
+    assert.ok(await mobile.p.locator('.mf-table thead').evaluate(el=>getComputedStyle(el).display==='none'));
+    assert.ok(await mobile.p.locator('.mf-table').evaluate(el=>el.scrollWidth<=el.clientWidth+2));pass('mobile production register uses native cards without horizontal scrolling');
     assert.ok(await mobile.p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));pass('mobile More navigation and viewport fit');await mobile.ctx.close();
     assert.deepEqual(errors,[]);pass('no uncaught browser exceptions');
   }finally{await browser.close();await new Promise(r=>server.close(r));}

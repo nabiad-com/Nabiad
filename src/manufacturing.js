@@ -81,7 +81,7 @@
     consumption:["Consumption","Record raw material issued to a released or in-progress production order.",["id","order","material","qty","rate"],["Entry ID","Production order","Raw material","Issued quantity","Rate (৳)"]],
     wastage:["Wastage","Wastage is a subset of material already issued; it does not deduct stock twice.",["id","consumption","qty","reason"],["Wastage ID","Consumption entry","Waste quantity","Reason"]]
   };
-  const table=(headers,rows)=>'<div class="tw mf-table"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+ (rows.length?rows.map(c=>'<tr>'+c.map((x,i)=>'<td data-l="'+esc(headers[i])+'">'+x+'</td>').join("")+'</tr>').join(""):'<tr><td colspan="'+headers.length+'" class="mut">No matching records.</td></tr>')+'</tbody></table></div>';
+  const table=(headers,rows)=>'<div class="tw cards mf-table"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join("")+'</tr></thead><tbody>'+ (rows.length?rows.map(c=>'<tr>'+c.map((x,i)=>'<td data-l="'+esc(headers[i])+'"><span class="mf-cell">'+x+'</span></td>').join("")+'</tr>').join(""):'<tr><td colspan="'+headers.length+'" class="mut">No matching records.</td></tr>')+'</tbody></table></div>';
   const cells=(t,r)=>{
     if(t==="factories") return [val(r,"id"),"<b>"+val(r,"name")+"</b>",val(r,"location"),status(r.status)];
     if(t==="lines") return [val(r,"id"),"<b>"+val(r,"name")+"</b>",esc(name("factories",r.factory)),val(r,"product"),fmt(r.capacity),status(r.status)];
