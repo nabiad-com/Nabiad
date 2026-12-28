@@ -18,7 +18,7 @@ async function httpRpc(token,name,args={}){const r=await fetch(url+'/rest/v1/rpc
 async function run(){
  ok(await owner.auth.signInWithPassword({email:seed.email,password:seed.password}));
  const ownerId=seed.ids[0], locked=seed.ids[1];
- const calls={admin_create_user:{p_email:'negative@example.test',p_password:'Synthetic123!',p_name:'Negative',p_role:'staff'},admin_delete_user:{p_user:locked},admin_log_view_as:{p_target:locked,p_event:'start'},admin_login_status:{},admin_reset_login_verification:{p_user:locked,p_what:'email'},admin_revoke_sessions:{p_user:locked,p_session:null},admin_set_avatar:{p_user:locked,a:null},admin_set_email:{p_user:locked,p_email:'negative@example.test'},admin_set_password:{p_user:locked,p_password:'Synthetic123!'},admin_set_sales_groups:{p_user:locked,p_company:'Synthetic Co',p_groups:['A']},admin_view_as_scope:{p_target:locked},admin_user_security:{},admin_sessions:{p_user:locked},admin_reset_2fa:{p_user:locked},admin_set_module_access:{target_id:locked,config:{}},admin_set_login_policy:{p_email:false,p_phone:false,p_2fa:false}};
+ const calls={admin_create_user:{p_email:'negative@example.test',p_password:'Synthetic123!',p_name:'Negative',p_role:'staff'},admin_delete_user:{p_user:locked},admin_log_view_as:{p_target:locked,p_event:'view_as_start'},admin_login_status:{},admin_reset_login_verification:{p_user:locked,p_what:'email'},admin_revoke_sessions:{p_user:locked,p_session:null},admin_set_avatar:{p_user:locked,a:null},admin_set_email:{p_user:locked,p_email:'negative@example.test'},admin_set_password:{p_user:locked,p_password:'Synthetic123!'},admin_set_sales_groups:{p_user:locked,p_company:'Synthetic Co',p_groups:['A']},admin_view_as_scope:{p_target:locked},admin_user_security:{},admin_sessions:{p_user:locked},admin_reset_2fa:{p_user:locked},admin_set_module_access:{target_id:locked,config:{}},admin_set_login_policy:{p_email:false,p_phone:false,p_2fa:false}};
  for(const [fn,args] of Object.entries(calls)){await deny(anon.rpc(fn,args),'anonymous denied '+fn);await deny(owner.rpc(fn,args),'AAL1 denied '+fn)}
  const {s:session,secret}=await mfa(owner);pass('real owner AAL2 with TOTP');
  assert.ok(Array.isArray(ok(await rpc('admin_user_security'))));pass('owner AAL2 authorized');
@@ -34,14 +34,23 @@ async function run(){
  await deny(rpc('admin_delete_user',{p_user:locked}),'historical deletion blocked');
  await deny(rpc('admin_delete_user',{p_user:staff.id}),'active user deletion blocked');
  for(const id of [ownerId,locked])await deny(owner.from('profiles').update({active:id===locked}).eq('id',id).select(),'protected direct profile update');
- await deny(staff.c.from('profiles').update({role:'admin'}).eq('id',staff.id).select(),'staff direct privilege escalation blocked');
+ const escalation=await staff.c.from('profiles').update({role:'admin'}).eq('id',staff.id).select();assert.ok(escalation.error||escalation.data.length===0);assert.equal(ok(await staff.c.from('profiles').select('role').eq('id',staff.id).single()).role,'staff');pass('staff direct privilege escalation denied or zero affected rows');
  await deny(owner.from('audit_log').insert({user_name:'fake',tbl:'users',action:'update',row_key:'fake'}),'direct audit forgery blocked');
  await deny(owner.from('sales_group_access').insert({user_id:sales.id,company:'Synthetic Co',grp:'A'}),'direct sales grant blocked');
  await deny(owner.from('user_avatars').upsert({user_id:staff.id,img:'fake'}),'direct avatar write blocked');
  ok(await rpc('admin_set_avatar',{p_user:staff.id,a:'data:image/png;base64,AA=='}));ok(await rpc('admin_set_avatar',{p_user:staff.id,a:null}));pass('avatar set/remove via guarded RPC');
  ok(await rpc('admin_set_module_access',{target_id:staff.id,config:{accounts:{read:true}}}));await deny(rpc('admin_set_module_access',{target_id:staff.id,config:[]}), 'invalid module access rejected');pass('module access mutation');
  ok(await rpc('admin_set_login_policy',{p_email:false,p_phone:false,p_2fa:false}));assert.ok(Array.isArray(ok(await rpc('admin_login_status'))));pass('login policy and sales verification list');
- assert.equal(ok(await rpc('admin_set_sales_groups',{p_user:sales.id,p_company:'Synthetic Co',p_groups:['A','A','B']})),2);const scope=ok(await rpc('admin_view_as_scope',{p_target:sales.id}));assert.equal(scope.scoped,true);pass('sales group deduplication and View As scope');
+ assert.equal(ok(await rpc('admin_set_sales_groups',{p_user:sales.id,p_company:'Synthetic Co',p_groups:['A','A','B']})),2);const scope=ok(await rpc('admin_view_as_scope',{p_target:sales.id}));assert.equal(scope.scoped,true);ok(await rpc('admin_log_view_as',{p_target:sales.id,p_event:'view_as_start'}));ok(await rpc('admin_log_view_as',{p_target:sales.id,p_event:'view_as_end'}));pass('sales group deduplication, View As scope and audit start/end');
+ // Real finance RLS check with entirely synthetic account and cheque.
+ const account={code:'REL001',holder:'Synthetic COO',bank:'Synthetic Bank',branch:'Test',acno:'000-test',type:'Current',daily:true,status:'Active',sort:1};
+ ok(await owner.from('accounts').insert(account));assert.equal(ok(await boss.c.from('accounts').select('code').eq('code',account.code)).length,1);pass('finance table Admin insert and Boss read');
+ const forbidden=await staff.c.from('accounts').update({bank:'Forbidden'}).eq('code',account.code).select();assert.ok(forbidden.error||!forbidden.data.length);pass('Staff cannot edit account master');
+ await deny(sales.c.from('accounts').select('code'),'Sales PostgREST finance scope denied');
+ const directEmail='signup-'+crypto.randomBytes(4).toString('hex')+'@example.test';
+ const signup=ok(await anon.auth.signUp({email:directEmail,password:'SyntheticStrong123!',options:{data:{role:'admin',name:'Synthetic Signup'}}}));
+ const signupProfile=ok(await service.from('profiles').select('role,active').eq('id',signup.user.id).single());
+ assert.deepEqual(signupProfile,{role:'staff',active:false});pass('direct Auth signup never self-provisions privileges');
  const newPassword=crypto.randomBytes(22).toString('base64url')+'Aa1!';
  ok(await rpc('admin_set_password',{p_user:staff.id,p_password:newPassword}));await deny(client(key).auth.signInWithPassword({email:staff.email,password:staff.password}),'old password invalid');ok(await staff.c.auth.signInWithPassword({email:staff.email,password:newPassword}));pass('new password authenticates');
  const newEmail='changed-'+crypto.randomBytes(4).toString('hex')+'@example.test';
@@ -51,6 +60,7 @@ async function run(){
  ok(await rpc('admin_revoke_sessions',{p_user:admin.id,p_session:null}));assert.ok((await httpRpc(adminSession.access_token,'admin_user_security')).status>=400);pass('revoked AAL2 JWT cannot execute Admin RPC');
  ok(await admin.c.auth.signInWithPassword({email:admin.email,password:admin.password}));
  ok(await rpc('admin_reset_2fa',{p_user:admin.id}));assert.equal(ok(await rpc('admin_user_security')).find(x=>x.user_id===admin.id).has_2fa,false);pass('MFA reset removes factor and sessions');
+ const renewed=ok(await owner.auth.refreshSession()).session;assert.equal(JSON.parse(Buffer.from(renewed.access_token.split('.')[1],'base64url')).aal,'aal2');assert.ok(Array.isArray(ok(await rpc('admin_user_security'))));pass('real AAL2 refresh preserves guarded access');
  const pieces=session.access_token.split('.');pieces[2]=(pieces[2][0]==='A'?'B':'A')+pieces[2].slice(1);assert.equal((await httpRpc(pieces.join('.'),'admin_user_security')).status,401);pass('tampered JWT rejected by PostgREST');
  // Cross-module: full existing profile and guard are in effect, no standalone profile fixture.
  await deny(staff.c.rpc('coo_mfg_snapshot'),'ungranted staff denied MFG');
@@ -66,6 +76,9 @@ async function run(){
  ok(await owner.from('profiles').update({active:false}).eq('id',staff.id).select().single());
  await deny(staff.c.rpc('coo_mfg_snapshot'),'deactivated profile denies existing MFG JWT');
  ok(await rpc('admin_delete_user',{p_user:staff.id}));assert.ok((await service.auth.admin.getUserById(staff.id)).error);pass('inactive synthetic account deletion removes Auth user');
+ const audit=ok(await service.from('audit_log').select('user_name,tbl,action,row_key,old,new').eq('tbl','users'));
+ assert.ok(audit.some(x=>x.new?.event==='user_created'));assert.ok(audit.some(x=>x.new?.event==='view_as_end'));
+ assert.ok(!JSON.stringify(audit).includes(newPassword)&&!JSON.stringify(audit).includes(session.access_token));pass('audit events recorded without password or JWT');
  console.log('Admin + cross-module API acceptance: '+n+' checks');
  await require('./browser.cjs').run({url,key,seed,secret,freshCode,pass});
 }
