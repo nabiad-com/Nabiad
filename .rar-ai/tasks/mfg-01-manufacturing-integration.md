@@ -9,7 +9,7 @@ Status: implementation and disposable acceptance in progress; **not release-appr
   active profiles, explicit staff grant, boss read-only, no client table privileges.
 - One physical factory supports many production lines; distinct versioned BOMs.
 - Row validation, serialized optimistic revisions, stock and cumulative waste checks,
-  immutable referenced BOM/completed orders and rate snapshots, actor audit.
+  immutable referenced BOM/completed orders and rate snapshots, actor audit. PostgreSQL numeric computes exact cost summaries (2-decimal BDT), including waste within issue value.
 - Production feature flag defaults off. SQL proposal intentionally outside auto
   migrations. No environment connection, migration, deployment, Tally activation or
   production/offline write path. All tests only on disposable loopback infrastructure.

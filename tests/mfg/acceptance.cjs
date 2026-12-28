@@ -83,7 +83,7 @@ async function run(){
   await save('orders',{...order,status:'Completed',actual:90},true);pass('completed order with required issued components');
   await fails('consumption',{...winner,qty:61},'completed issue immutable',true);
   await fails('orders',{...order,status:'Completed',actual:91},'completed order immutable',true);
-  const done=await snap(admin.c);assert.equal(done.data.consumption.reduce((a,x)=>a+x.qty*x.rate,0),1400);assert.equal(done.data.orders[0].actual,90);pass('cost inputs persisted, material cost 1400');
+  const done=await snap(admin.c);assert.equal(done.data.consumption.reduce((a,x)=>a+x.qty*x.rate,0),1400);assert.equal(done.data.orders[0].actual,90);assert.deepEqual(done.data.costing[0],{id:'PO-01',material:'1400.00',waste:'100.00',labor:'100.00',overhead:'50.00',total:'1550.00',unit:'17.22'});pass('server decimal costing: 1400 material + 100 labor + 50 overhead = 1550, waste included, unit 17.22');
   const raw=await fetch(url+'/rest/v1/factories?select=*',{headers:{apikey:key,Authorization:'Bearer '+adminSession.access_token,'Accept-Profile':'coo_mfg'}});
   assert.ok(!raw.ok);pass('private schema direct PostgREST denied');
   const token=adminSession.access_token;const pieces=token.split('.');pieces[2]=(pieces[2][0]==='A'?'B':'A')+pieces[2].slice(1);
@@ -97,6 +97,15 @@ async function run(){
   const bossSession=ok(await boss.c.auth.getSession()).session;ok(await boss.c.auth.signOut({scope:'global'}));
   const revoked=await fetch(url+'/rest/v1/rpc/coo_mfg_snapshot',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+bossSession.access_token,'Content-Type':'application/json'},body:'{}'});
   assert.ok(!revoked.ok);pass('signed-out session cannot use surviving JWT');
+  // Deactivation must take effect even with a previously authenticated token.
+  ok(await service.from('profiles').update({active:false}).eq('id',staff.u.id));
+  await denied(staff.c.rpc('coo_mfg_snapshot'),'profile deactivation immediate','42501');
+  ok(await service.from('profiles').update({active:true}).eq('id',staff.u.id));
+  assert.equal((await snap(staff.c)).can_write,true);pass('reactivation preserves authorized staff grant');
+  const target=await user('staff');
+  ok(await admin.c.rpc('coo_mfg_set_staff_access',{p_user_id:target.u.id,p_read:true,p_write:false}));
+  ok(await service.from('profiles').delete().eq('id',target.u.id));
+  await denied(target.c.rpc('coo_mfg_snapshot'),'profile removal clears grant and rejects JWT','42501');
   console.log('API acceptance complete: '+n+' checks');
   await require('./browser.cjs').run({url,key,admin,session:ok(await admin.c.auth.getSession()).session,staff,service,snap,pass});
 }

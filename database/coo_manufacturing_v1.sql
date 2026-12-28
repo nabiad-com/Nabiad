@@ -11,7 +11,7 @@ create domain coo_mfg.amount as numeric(18,4) check (value >= 0 and value <= 999
 create table coo_mfg.revision (singleton boolean primary key default true check(singleton), rev bigint not null default 0 check(rev >= 0));
 insert into coo_mfg.revision(singleton) values(true);
 create table coo_mfg.access (
-  user_id uuid primary key references public.profiles(id),
+  user_id uuid primary key references public.profiles(id) on delete cascade,
   can_read boolean not null, can_write boolean not null,
   check(not can_write or can_read)
 );
@@ -142,7 +142,19 @@ select jsonb_build_object(
     coalesce((select jsonb_agg(jsonb_build_object('material',c.material,'qty',c.qty) order by c.material) from coo_mfg.bom_components c where c.bom=b.id),'[]'::jsonb)) order by b.id) from coo_mfg.boms b),'[]'::jsonb),
   'orders',coalesce((select jsonb_agg(to_jsonb(o) order by o.id) from coo_mfg.orders o),'[]'::jsonb),
   'consumption',coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from coo_mfg.consumption c),'[]'::jsonb),
-  'wastage',coalesce((select jsonb_agg(to_jsonb(w) order by w.id) from coo_mfg.wastage w),'[]'::jsonb)
+  'wastage',coalesce((select jsonb_agg(to_jsonb(w) order by w.id) from coo_mfg.wastage w),'[]'::jsonb),
+  -- Authoritative decimal batch costs, serialized as strings to avoid JS float
+  -- rounding. Waste is part of already issued material, never a second charge.
+  'costing',coalesce((select jsonb_agg(jsonb_build_object('id',o.id,
+    'material',round(x.material,2)::text,'waste',round(x.waste,2)::text,
+    'labor',round(o.labor,2)::text,'overhead',round(o.overhead,2)::text,
+    'total',round(x.material+o.labor+o.overhead,2)::text,
+    'unit',case when o.actual>0 then round((x.material+o.labor+o.overhead)/o.actual,2)::text else null end) order by o.id)
+    from coo_mfg.orders o cross join lateral (
+      select coalesce(sum(c.qty*c.rate),0) as material,
+        coalesce(sum(c.rate*coalesce((select sum(w.qty) from coo_mfg.wastage w where w.consumption=c.id),0)),0) as waste
+      from coo_mfg.consumption c where c."order"=o.id
+    ) x),'[]'::jsonb)
 )
 $$;
 create function public.coo_mfg_snapshot() returns jsonb

@@ -1,7 +1,7 @@
 /* Real disposable backend, native COO shell. Test-only boot adapter avoids unrelated finance tables. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require('playwright');
-exports.run=async({url,key,admin,session,snap,pass})=>{
+exports.run=async({url,key,admin,session,staff,snap,pass})=>{
   const root=process.env.MFG_BROWSER_ROOT,out=process.env.MFG_ARTIFACTS;
   assert.ok(root&&out);fs.mkdirSync(out,{recursive:true});
   let index=fs.readFileSync('index.html','utf8').replace(/connect-src 'self'[^;]+;/,"connect-src 'self' "+url+";").replace(/<link id="nabiad-fonts"[^>]*>/,'');
@@ -45,13 +45,28 @@ exports.run=async({url,key,admin,session,snap,pass})=>{
     const {ctx,p}=await context('admin',session,{width:1440,height:1000});
     assert.equal(await p.locator('[data-g="mfg"] a').count(),12);pass('native sidebar has 12 manufacturing routes');
     await screenshot(p,'01-dashboard-desktop');
+    await p.locator('#mf-access').click();
+    const staffRow=p.locator('#mf-access-list tbody tr').filter({hasText:staff.email});
+    await staffRow.locator('select').selectOption('read');
+    await screenshot(p,'07-staff-access');
+    await staffRow.locator('button').click();
+    await p.getByText('Manufacturing permission saved',{exact:true}).waitFor();
+    assert.equal((await snap(staff.c)).can_write,false);pass('staff permission updated using admin UI');
+    await p.locator('#mf-access-close').click();
+    const staffSession=(await staff.c.auth.getSession()).data.session;
+    const staffBrowser=await context('staff',staffSession,{width:1440,height:1000});
+    await staffBrowser.p.locator('[data-k=mfgfact]').click();await staffBrowser.p.locator('#mf-results').waitFor();
+    assert.equal(await staffBrowser.p.locator('#mf-add').count(),0);
+    assert.equal(await staffBrowser.p.locator('[data-edit]').count(),0);
+    await screenshot(staffBrowser.p,'08-staff-read-only');
+    await staffBrowser.ctx.close();pass('staff read-only browser hides mutation controls');
     await p.locator('[data-k=mfgfact]').click();await p.locator('#mf-add').waitFor();
     await p.locator('#mf-add').click();await p.locator('[name=id]').fill('F-BROWSER');await p.locator('[name=name]').fill('Browser synthetic factory');await p.locator('[name=location]').fill('Browser test site');
     await screenshot(p,'02-add-factory');await p.locator('#mf-save').click();
     await p.getByText('Browser synthetic factory',{exact:true}).waitFor();assert.ok((await snap(admin.c)).data.factories.some(x=>x.id==='F-BROWSER'));pass('browser save persists through real RPC');
     await p.locator('#mf-filter').selectOption('Active');pass('status filter works');await p.locator('#mf-search').fill('Browser synthetic');assert.equal(await p.locator('.mf-table tbody tr').count(),1);pass('search filters rows');
     await p.locator('.mf-table tbody button').click();await p.locator('[name=name]').fill('Browser updated factory');await p.locator('#mf-save').click();
-    await p.locator('#mf-search').fill('');await p.getByText('Browser updated factory',{exact:true}).waitFor();assert.ok((await snap(admin.c)).data.factories.some(x=>x.name==='Browser updated factory'));pass('browser edit persists');
+    await p.locator('#mf-form').waitFor({state:'detached'});await p.locator('#mf-search').fill('');await p.getByText('Browser updated factory',{exact:true}).waitFor();assert.ok((await snap(admin.c)).data.factories.some(x=>x.name==='Browser updated factory'));pass('browser edit persists');
     for(const k of ['mfglines','mfgcoil','mfgpowder','mfgraw','mfgwh','mfgbom','mfgorders','mfgconsume','mfgwaste','mfgcost']){
       await p.locator('[data-k='+k+']').click();await p.locator('.mf-banner').waitFor();await p.waitForFunction(()=>!document.querySelector('#view .skel'));
       assert.ok(await p.locator('#view').innerText());pass('native route '+k);

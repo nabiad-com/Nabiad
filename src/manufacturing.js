@@ -3,7 +3,7 @@
   "use strict";
   if (DEMO || CFG.MANUFACTURING_ENABLED !== true) return;
   const label = (en,bn) => bi(bn,en);
-  const keys = ["factories","lines","warehouses","materials","boms","orders","consumption","wastage"];
+  const keys = ["factories","lines","warehouses","materials","boms","orders","consumption","wastage","costing"];
   const empty = () => Object.fromEntries(keys.map(k=>[k,[]]));
   let db=empty(), revision=null, canWrite=false, canManage=false, owner=null;
   const identity = () => {
@@ -34,18 +34,25 @@
   const name=(t,id)=>get(t,id)?.name||id;
   const n=v=>Number(v);
   const fmt=v=>money(v);
-  const amt=v=>"৳ "+money(v);
+  const amt=v=>{
+    if(typeof v==="string"&&/^\d+\.\d{2}$/.test(v)){
+      const [whole,frac]=v.split(".");
+      return "৳ "+BigInt(whole).toLocaleString("en-IN")+(frac==="00"?"":"."+frac.replace(/0$/,""));
+    }
+    return "৳ "+money(v);
+  };
+  const sumCost=orders=>{
+    const cents=orders.reduce((s,o)=>s+BigInt(costs(o).total.replace(".","")),0n);
+    return String(cents/100n)+"."+String(cents%100n).padStart(2,"0");
+  };
   const val=(r,k)=>esc(r[k]);
   const qty=(v,u)=>fmt(v)+" "+esc(u||"");
   const balance=(id,d=db)=>n(get("materials",id,d)?.opening||0)-d.consumption.filter(c=>c.material===id).reduce((s,c)=>s+n(c.qty),0);
   const orderLine=(o,d=db)=>get("boms",o.bom,d)?.line;
-  const wasteQty=(id,d=db)=>d.wastage.filter(w=>w.consumption===id).reduce((s,w)=>s+n(w.qty),0);
   const costs=(o,d=db)=>{
-    const cs=d.consumption.filter(c=>c.order===o.id);
-    const material=cs.reduce((s,c)=>s+n(c.qty)*n(c.rate),0);
-    const waste=cs.reduce((s,c)=>s+wasteQty(c.id,d)*n(c.rate),0);
-    const total=material+n(o.labor)+n(o.overhead);
-    return {material,waste,total,unit:n(o.actual)>0?total/n(o.actual):null};
+    const value=get("costing",o.id,d);
+    if(!value)throw Error("Missing authoritative cost summary.");
+    return value;
   };
   const readOnly=()=>!canWrite||owner!==S.me?.id||!!S.viewAs;
   const status=v=>'<span class="mf-status '+(v==="Completed"||v==="Active"||v==="Released"?"good":v==="Draft"||v==="Inactive"?"neutral":"wait")+'">'+esc(v)+'</span>';
@@ -204,7 +211,7 @@
   }
   function dashboard(v,product){
     const lines=db.lines.filter(l=>!product||l.product===product), lineIds=new Set(lines.map(l=>l.id)),
-      orders=db.orders.filter(o=>lineIds.has(orderLine(o))), total=orders.reduce((s,o)=>s+costs(o).total,0);
+      orders=db.orders.filter(o=>lineIds.has(orderLine(o))), total=sumCost(orders);
     header(v,product?esc(product):label("Manufacturing Dashboard","ম্যানুফ্যাকচারিং ড্যাশবোর্ড"),link("mfgorders","Production orders","btn pri")+(canManage?'<button class="btn" id="mf-access">Staff access</button>':""));
     v.insertAdjacentHTML("beforeend",'<div class="mf-stats">'+stat("Active factories",String(db.factories.filter(x=>x.status==="Active").length),"Physical manufacturing site","bank")+stat("Production lines",String(lines.length),"Separate BOM and output","sliders")+stat("Open orders",String(orders.filter(o=>o.status!=="Completed").length),orders.filter(o=>o.status==="Completed").length+" completed","flag")+stat("Actual production cost",amt(total),"Material + labor + overhead","coins")+'</div><div class="card mf-workflow"><h3>Production workflow</h3><div class="mf-flow">'+[["mfgraw","01","Raw materials"],["mfgbom","02","BOM"],["mfgorders","03","Production order"],["mfgconsume","04","Consumption"],["mfgwaste","05","Wastage"],["mfgcost","06","Costing"]].map(([k,i,t])=>'<a href="#/'+k+'"><span>'+i+'</span><b>'+t+'</b><span class="mf-arrow">›</span></a>').join("")+'</div></div><div class="mf-line-grid">'+lines.map(l=>{const os=orders.filter(o=>orderLine(o)===l.id), done=os.filter(o=>o.status==="Completed").length, b=db.boms.filter(b=>b.line===l.id), u=b[0]?.uom||"";const planned=os.reduce((s,o)=>s+n(o.planned),0),actual=os.reduce((s,o)=>s+n(o.actual),0);return '<div class="card mf-line"><div class="mf-line-head"><div class="mf-stat-icon">'+ico("ivbox")+'</div><div><h3>'+esc(l.name)+'</h3><span class="mut">'+esc(name("factories",l.factory))+'</span></div>'+status(l.status)+'</div><div class="mf-line-metrics"><div><span class="mut">Planned output</span><b>'+qty(planned,u)+'</b></div><div><span class="mut">Actual output</span><b>'+qty(actual,u)+'</b></div><div><span class="mut">BOM versions</span><b>'+b.length+'</b></div></div><div class="mf-progress"><span style="width:'+Math.min(100,planned?actual/planned*100:0)+'%"></span></div><p class="mut sm">'+done+' / '+os.length+' orders completed</p>'+link(l.product==="Mosquito Coil"?"mfgcoil":l.product==="Washing Powder"?"mfgpowder":"mfglines","Open production line")+'</div>';}).join("")+'</div><div class="card"><div class="mf-list-top"><h3>Production order register</h3>'+link("mfgorders","View all orders")+'</div>'+table(headers.orders,orders.map(o=>cells("orders",o)))+'</div>');
     $('#mf-access',v)?.addEventListener('click',accessDialog);
@@ -212,7 +219,7 @@
   function costing(v){
     header(v,label("Production Costing","উৎপাদন ব্যয়"));
     v.insertAdjacentHTML("beforeend",'<div class="card"><h3>Actual batch cost</h3><p class="mut">Wastage value is included in material cost, not charged twice. Unit cost uses actual good output.</p><div class="mf-filter"><input class="in" id="mf-cost-search" aria-label="Search order" placeholder="Search order…"><select class="in" id="mf-cost-filter" aria-label="Filter status"><option value="">All statuses</option><option>Completed</option><option>In progress</option><option>Released</option><option>Draft</option></select></div><div id="mf-cost-results"></div></div>');
-    const draw=()=>{const q=$("#mf-cost-search",v).value.toLowerCase(), f=$("#mf-cost-filter",v).value, orders=db.orders.filter(o=>(!f||o.status===f)&&(!q||[o.id,o.bom,name("lines",orderLine(o))].join(" ").toLowerCase().includes(q)));$("#mf-cost-results",v).innerHTML=table(["Order","Line","Material","Waste included","Labor","Overhead","Total cost","Good output","Unit cost"],orders.map(o=>{const c=costs(o);return [val(o,"id"),esc(name("lines",orderLine(o))),amt(c.material),amt(c.waste),amt(o.labor),amt(o.overhead),"<b>"+amt(c.total)+"</b>",qty(o.actual,get("boms",o.bom)?.uom),c.unit===null?"Pending output":amt(c.unit)];}));};
+    const draw=()=>{const q=$("#mf-cost-search",v).value.toLowerCase(), f=$("#mf-cost-filter",v).value, orders=db.orders.filter(o=>(!f||o.status===f)&&(!q||[o.id,o.bom,name("lines",orderLine(o))].join(" ").toLowerCase().includes(q)));$("#mf-cost-results",v).innerHTML=table(["Order","Line","Material","Waste included","Labor","Overhead","Total cost","Good output","Unit cost"],orders.map(o=>{const c=costs(o);return [val(o,"id"),esc(name("lines",orderLine(o))),amt(c.material),amt(c.waste),amt(c.labor),amt(c.overhead),"<b>"+amt(c.total)+"</b>",qty(o.actual,get("boms",o.bom)?.uom),c.unit===null?"Pending output":amt(c.unit)];}));};
     $("#mf-cost-search",v).oninput=draw;$("#mf-cost-filter",v).onchange=draw;draw();
   }
   const views={mfgdash:v=>dashboard(v),mfgfact:v=>list(v,"factories"),mfglines:v=>list(v,"lines"),mfgcoil:v=>dashboard(v,"Mosquito Coil"),mfgpowder:v=>dashboard(v,"Washing Powder"),mfgraw:v=>list(v,"materials"),mfgwh:v=>list(v,"warehouses"),mfgbom:v=>list(v,"boms"),mfgorders:v=>list(v,"orders"),mfgconsume:v=>list(v,"consumption"),mfgwaste:v=>list(v,"wastage"),mfgcost:costing};
