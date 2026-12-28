@@ -20,13 +20,14 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/mfg-01-manufacturing-integration'
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    env:
-      MFG_ARTIFACTS: ${{ runner.temp }}/mfg-evidence
-      MFG_BROWSER_ROOT: ${{ runner.temp }}/mfg-browser
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set local runner paths
+        run: |
+          echo "MFG_ARTIFACTS=$RUNNER_TEMP/mfg-evidence" >> "$GITHUB_ENV"
+          echo "MFG_BROWSER_ROOT=$RUNNER_TEMP/mfg-browser" >> "$GITHUB_ENV"
       - name: Static and build checks
         run: |
           set -euo pipefail

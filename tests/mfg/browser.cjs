@@ -49,7 +49,7 @@ exports.run=async({url,key,admin,session,snap,pass})=>{
     await p.locator('#mf-add').click();await p.locator('[name=id]').fill('F-BROWSER');await p.locator('[name=name]').fill('Browser synthetic factory');await p.locator('[name=location]').fill('Browser test site');
     await screenshot(p,'02-add-factory');await p.locator('#mf-save').click();
     await p.getByText('Browser synthetic factory',{exact:true}).waitFor();assert.ok((await snap(admin.c)).data.factories.some(x=>x.id==='F-BROWSER'));pass('browser save persists through real RPC');
-    await p.locator('#mf-search').fill('Browser synthetic');assert.equal(await p.locator('.mf-table tbody tr').count(),1);pass('search filters rows');
+    await p.locator('#mf-filter').selectOption('Active');pass('status filter works');await p.locator('#mf-search').fill('Browser synthetic');assert.equal(await p.locator('.mf-table tbody tr').count(),1);pass('search filters rows');
     await p.locator('.mf-table tbody button').click();await p.locator('[name=name]').fill('Browser updated factory');await p.locator('#mf-save').click();
     await p.locator('#mf-search').fill('');await p.getByText('Browser updated factory',{exact:true}).waitFor();assert.ok((await snap(admin.c)).data.factories.some(x=>x.name==='Browser updated factory'));pass('browser edit persists');
     for(const k of ['mfglines','mfgcoil','mfgpowder','mfgraw','mfgwh','mfgbom','mfgorders','mfgconsume','mfgwaste','mfgcost']){
