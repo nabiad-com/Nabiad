@@ -17,11 +17,27 @@ function Get-CooDayExportXml {
 
 # Opt-in, selected-field content coverage only. No raw financial values leave memory.
 function Get-CooEvidenceField {
-    param([Xml.XmlElement]$Node,[string]$Name,[switch]$Required)
+    param([Xml.XmlElement]$Node,[ValidateSet('GUID','VOUCHERTYPENAME','VOUCHERNUMBER','ALTERID','ISCANCELLED','LEDGERNAME','AMOUNT','STOCKITEMNAME','ACTUALQTY','BILLEDQTY')][string]$Name,[switch]$Required)
+    $scope=switch -Regex ($Node.LocalName) {
+        '^VOUCHER$' { 'VOUCHER'; break }
+        '^(ALLLEDGERENTRIES|LEDGERENTRIES)\.LIST$' { 'LEDGER'; break }
+        '^(ALLINVENTORYENTRIES|INVENTORYENTRIES)(IN|OUT)?\.LIST$' { 'INVENTORY'; break }
+        '^ACCOUNTINGALLOCATIONS\.LIST$' { 'ACCOUNTING_ALLOCATION'; break }
+        default { 'UNKNOWN' }
+    }
     $fields=$Node.SelectNodes("./*[local-name()='$Name']")
-    if ($fields.Count -gt 1 -or ($fields.Count -eq 1 -and $fields[0].SelectNodes('./*').Count -ne 0)) { throw 'Ambiguous content field; no raw data emitted.' }
-    $value=if ($fields.Count -eq 1) { $fields[0].InnerText.Trim() } else { '' }
-    if ($value.Length -gt 4096 -or $value -match '[\x00-\x1F\x7F]' -or ($Required -and -not $value)) { throw 'Missing or unsupported content field; no raw data emitted.' }
+    $reason=''
+    if ($fields.Count -gt 1) { $reason='DUPLICATE' }
+    elseif ($fields.Count -eq 1 -and $fields[0].SelectNodes('./*').Count -ne 0) { $reason='NESTED' }
+    else {
+        $value=if ($fields.Count -eq 1) { $fields[0].InnerText.Trim() } else { '' }
+        if ($value.Length -gt 4096) { $reason='OVERSIZE' }
+        elseif ($value -match '[\x00-\x1F\x7F]') { $reason='UNSUPPORTED_CONTROL' }
+        elseif ($Required -and -not $value) {
+            $reason=if ($fields.Count -eq 0) { 'MISSING' } else { 'BLANK' }
+        }
+    }
+    if ($reason) { throw ("Content field rejected. SCOPE={0} FIELD={1} REASON={2}. No raw data emitted." -f $scope,$Name,$reason) }
     return $value
 }
 function Add-CooEvidenceRecord {

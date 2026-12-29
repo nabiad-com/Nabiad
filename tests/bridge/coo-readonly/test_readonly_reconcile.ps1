@@ -99,4 +99,20 @@ Check ($null -eq $unrequested.PSObject.Properties['ContentEvidence']) $true 'def
 $serialized=$ev | ConvertTo-Json -Depth 4 -Compress
 Check ($serialized -notmatch 'Example Debtor|Example Revenue|Example Item|alpha-1|100\.00|2 nos') $true 'no raw selected fields emitted'
 
+# Exact allowlisted diagnostics; never interpolate voucher values into failures.
+function CheckEvidenceStop([string]$Xml,[string]$Scope,[string]$Field,[string]$Reason) {
+    $message=''
+    try { Evidence $Xml | Out-Null } catch { $message=$_.Exception.Message }
+    Check $message ("Content field rejected. SCOPE={0} FIELD={1} REASON={2}. No raw data emitted." -f $Scope,$Field,$Reason) "sanitized $Scope $Field $Reason"
+}
+CheckEvidenceStop ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','')) 'LEDGER' 'AMOUNT' 'MISSING'
+CheckEvidenceStop ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','<AMOUNT> </AMOUNT>')) 'LEDGER' 'AMOUNT' 'BLANK'
+CheckEvidenceStop ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','<AMOUNT>synthetic-private</AMOUNT><AMOUNT>1</AMOUNT>')) 'LEDGER' 'AMOUNT' 'DUPLICATE'
+CheckEvidenceStop ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','<AMOUNT><SECRET>synthetic-private</SECRET></AMOUNT>')) 'LEDGER' 'AMOUNT' 'NESTED'
+CheckEvidenceStop ($rich.Replace('Example Debtor',('x'*4097))) 'LEDGER' 'LEDGERNAME' 'OVERSIZE'
+CheckEvidenceStop ($rich.Replace('Example Debtor','synthetic&#9;private')) 'LEDGER' 'LEDGERNAME' 'UNSUPPORTED_CONTROL'
+CheckEvidenceStop ($rich.Replace('<STOCKITEMNAME>Example Item</STOCKITEMNAME>','')) 'INVENTORY' 'STOCKITEMNAME' 'MISSING'
+CheckEvidenceStop ($rich.Replace('<LEDGERNAME>Example Revenue</LEDGERNAME>','')) 'ACCOUNTING_ALLOCATION' 'LEDGERNAME' 'MISSING'
+CheckEvidenceStop ($rich.Replace('<VOUCHERNUMBER>101</VOUCHERNUMBER>','<VOUCHERNUMBER><SECRET>synthetic-private</SECRET></VOUCHERNUMBER>')) 'VOUCHER' 'VOUCHERNUMBER' 'NESTED'
+
 Write-Host 'All reconciliation checks passed. No real Tally or Supabase.'
