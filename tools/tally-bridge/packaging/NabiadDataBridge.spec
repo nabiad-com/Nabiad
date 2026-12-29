@@ -11,7 +11,7 @@ a = Analysis(
     # shiboken's embedded signature_bootstrap.py imports these from native
     # extension code before the app entry point runs; modulegraph cannot see
     # those imports. In particular __future__ is required during startup.
-    hiddenimports=["bridge", "collection_journal", "cashbank_journal", "party_ledger", "nightly_sync", "ui_kit", "updater", "overview_model", "overview_ui",
+    hiddenimports=["bridge", "coo_backfill", "collection_journal", "cashbank_journal", "party_ledger", "nightly_sync", "ui_kit", "updater", "overview_model", "overview_ui",
                    "__future__", "inspect", "typing", "enum", "ast", "tokenize",
                    "textwrap", "linecache", "zipfile", "base64", "keyword",
                    "collections.abc", "importlib.util", "importlib.machinery",
