@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   disposable:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/mfg-01-manufacturing-integration'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/mfg-01-manufacturing-integration' || github.event.pull_request.head.ref == 'ai/coo-production-release')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
