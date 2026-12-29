@@ -19,7 +19,7 @@ Check $xml.ENVELOPE.HEADER.ID 'DayBook' 'day book only'
 Check $xml.ENVELOPE.BODY.DESC.STATICVARIABLES.SVCURRENTCOMPANY 'Synthetic Factory' 'explicit company'
 foreach ($tag in @('SVCURRENTDATE','SVFROMDATE','SVTODATE')) {
     $value=$xml.SelectSingleNode("/ENVELOPE/BODY/DESC/STATICVARIABLES/$tag")
-    Check $value.InnerText '2-Jan-2026' "$tag explicit date"
+    Check $value.InnerText '20260102' "$tag explicit date"
     Check $value.GetAttribute('TYPE') 'Date' "$tag typed date"
 }
 Reject { Get-CooDayExportXml -CompanyName 'A & B' -Day $day } 'ambiguous company denied'
@@ -40,7 +40,24 @@ Reject { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($sampl
 Reject { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($sample.Replace('<DATE>20260102</DATE>','<DATE><X>20260102</X></DATE>'))) -Day $day } 'nested date rejected'
 $diagnostic=''
 try { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($sample.Replace('20260102','20260103'))) -Day $day | Out-Null } catch { $diagnostic=$_.Exception.Message }
-Check $diagnostic 'Voucher date validation rejected. REQUESTED=2026-01-02 TOTAL=2 MISSING_DATE=0 INVALID_DATE=0 OUTSIDE_DATE=2. No IDs or data emitted.' 'aggregate diagnostics only'
+Check $diagnostic 'Voucher date validation rejected. REQUESTED=2026-01-02 TOTAL=2 MISSING_DATE=0 INVALID_DATE=0 OUTSIDE_DATE=2 DISTINCT_DATES=1 RETURNED_DATE_COUNTS=2026-01-03:2. No IDs or voucher contents emitted.' 'aggregate diagnostics only'
+$mixed='<ENVELOPE><VOUCHER><DATE>20260103</DATE><GUID>private-id</GUID></VOUCHER><VOUCHER><DATE>20260104</DATE></VOUCHER></ENVELOPE>'
+$diagnostic=''
+try { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($mixed)) -Day $day | Out-Null } catch { $diagnostic=$_.Exception.Message }
+Check $diagnostic 'Voucher date validation rejected. REQUESTED=2026-01-02 TOTAL=2 MISSING_DATE=0 INVALID_DATE=0 OUTSIDE_DATE=2 DISTINCT_DATES=2 RETURNED_DATE_COUNTS=2026-01-03:1,2026-01-04:1. No IDs or voucher contents emitted.' 'wrong dates summarized without IDs'
+$metadataSample=$sample.Replace('<ENVELOPE>','<ENVELOPE><SVCURRENTCOMPANY>Synthetic Factory</SVCURRENTCOMPANY>')
+$meta=Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($metadataSample)) -Day $day -CompanyName 'Synthetic Factory'
+Check $meta.IdSha256 $fp.IdSha256 'matching file company metadata'
+Reject { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($metadataSample)) -Day $day -CompanyName 'Other Factory' } 'wrong file company metadata rejected'
+$localPath=Join-Path $env:RUNNER_TEMP ('coo-synthetic-'+[guid]::NewGuid()+'.xml')
+try {
+    [IO.File]::WriteAllText($localPath,$metadataSample,[Text.Encoding]::UTF8)
+    $local=Get-CooVoucherFingerprint -Bytes (Get-CooLocalExportBytes -Path $localPath -Root (Join-Path $env:RUNNER_TEMP 'Tally')) -Day $day -CompanyName 'Synthetic Factory'
+    Check $local.IdSha256 $fp.IdSha256 'file-only fingerprint parity'
+    Reject { Get-CooLocalExportBytes -Path $localPath -Root $env:RUNNER_TEMP } 'installation-tree file refused'
+    Reject { Get-CooLocalExportBytes -Path '\\server\share\probe.xml' -Root $env:RUNNER_TEMP } 'network export path refused'
+    Reject { Get-CooLocalExportBytes -Path ($localPath+':stream') -Root $env:RUNNER_TEMP } 'alternate data stream refused'
+} finally { Remove-Item -LiteralPath $localPath -ErrorAction SilentlyContinue }
 $diagnostic=''
 try { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes('<ENVELOPE><SECRET>synthetic-secret</SECRET></BROKEN>')) -Day $day | Out-Null } catch { $diagnostic=$_.Exception.Message }
 Check $diagnostic 'Malformed or prohibited Tally XML; no raw payload displayed.' 'malformed XML error sanitized'

@@ -13,7 +13,7 @@ class Handler(BaseHTTPRequestHandler):
             root=ET.fromstring(content)
             v=root.find('./BODY/DESC/STATICVARIABLES')
             assert v.findtext('SVCURRENTCOMPANY')=='Synthetic Factory'
-            assert all(v.findtext(k)=='2-Jan-2026' and v.find(k).get('TYPE')=='Date' for k in ('SVCURRENTDATE','SVFROMDATE','SVTODATE'))
+            assert all(v.findtext(k)=='20260102' and v.find(k).get('TYPE')=='Date' for k in ('SVCURRENTDATE','SVFROMDATE','SVTODATE'))
             Handler.day_count+=1
             if Handler.day_count==2:
                 self.send_response(302)

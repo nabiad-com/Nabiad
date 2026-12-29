@@ -2,7 +2,7 @@
 param(
     [string]$InstallRoot, [string]$DataDirectory, [string]$Company,
     [string]$Date1, [string]$Date2, [ValidateRange(1,65535)][int]$Port = 9000,
-    [string]$ProbePath
+    [string]$ProbePath, [string]$ExportFile
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -11,12 +11,12 @@ function Get-CooDayExportXml {
     param([string]$CompanyName, [datetime]$Day)
     if ([string]::IsNullOrWhiteSpace($CompanyName) -or $CompanyName.Length -gt 300 -or $CompanyName.Contains('&')) { throw 'Company must have an unambiguous explicit XML name; no selected-company fallback.' }
     $name = [Security.SecurityElement]::Escape($CompanyName)
-    $d = $Day.ToString('d-MMM-yyyy',[Globalization.CultureInfo]::InvariantCulture)
+    $d = $Day.ToString('yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture)
     return ('<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>DayBook</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>' + $name + '</SVCURRENTCOMPANY><SVCURRENTDATE TYPE="Date">' + $d + '</SVCURRENTDATE><SVFROMDATE TYPE="Date">' + $d + '</SVFROMDATE><SVTODATE TYPE="Date">' + $d + '</SVTODATE></STATICVARIABLES></DESC></BODY></ENVELOPE>')
 }
 
 function Get-CooVoucherFingerprint {
-    param([Parameter(Mandatory)][byte[]]$Bytes, [datetime]$Day)
+    param([Parameter(Mandatory)][byte[]]$Bytes, [datetime]$Day, [string]$CompanyName)
     if ($Bytes.Length -eq 0 -or $Bytes.Length -gt 33554432) { throw 'Empty or oversized response.' }
     $encoding = [Text.UTF8Encoding]::new($false,$true)
     if ($Bytes.Length -ge 2) {
@@ -49,23 +49,32 @@ function Get-CooVoucherFingerprint {
         } finally { $reader.Dispose() }
     } catch { throw 'Malformed or prohibited Tally XML; no raw payload displayed.' } finally { $sr.Dispose() }
     if ($doc.DocumentElement.LocalName -ne 'ENVELOPE' -or $doc.SelectNodes("//*[local-name()='LINEERROR' or (local-name()='STATUS' and normalize-space(.)='0')]").Count -gt 0) { throw 'Invalid or rejected Tally export.' }
+    if (-not [string]::IsNullOrWhiteSpace($CompanyName)) {
+        foreach ($companyNode in $doc.SelectNodes("//*[local-name()='SVCURRENTCOMPANY']")) {
+            if ($companyNode.InnerText.Trim() -cne $CompanyName) { throw 'Export company metadata mismatch; no data emitted.' }
+        }
+    }
     $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # Only an unambiguous full-year date is accepted; do not assume a date from
     # report headers, local culture or the requested period.
     $vouchers=$doc.SelectNodes("//*[local-name()='VOUCHER']")
     [string[]]$formats=@('yyyyMMdd','yyyy-MM-dd','d-MMM-yyyy','dd-MMM-yyyy')
     $culture=[Globalization.CultureInfo]::InvariantCulture
-    $missing=0; $invalid=0; $outside=0
+    $missing=0; $invalid=0; $outside=0; $observed=@{}
     foreach ($v in $vouchers) {
         $dates=$v.SelectNodes("./*[local-name()='DATE']")
         if ($dates.Count -eq 0) { $missing++; continue }
         if ($dates.Count -ne 1 -or $dates[0].SelectNodes('./*').Count -ne 0) { $invalid++; continue }
         $parsed=[datetime]::MinValue
         if (-not [datetime]::TryParseExact($dates[0].InnerText.Trim(),$formats,$culture,[Globalization.DateTimeStyles]::None,[ref]$parsed)) { $invalid++; continue }
+        $key=$parsed.ToString('yyyy-MM-dd',$culture)
+        if (-not $observed.ContainsKey($key)) { $observed[$key]=0 }
+        $observed[$key]++
         if ($parsed.Date -ne $Day.Date) { $outside++ }
     }
     if (($missing+$invalid+$outside) -gt 0) {
-        throw ('Voucher date validation rejected. REQUESTED={0} TOTAL={1} MISSING_DATE={2} INVALID_DATE={3} OUTSIDE_DATE={4}. No IDs or data emitted.' -f $Day.ToString('yyyy-MM-dd'),$vouchers.Count,$missing,$invalid,$outside)
+        $dateCounts=@($observed.Keys | Sort-Object | Select-Object -First 12 | ForEach-Object { '{0}:{1}' -f $_,$observed[$_] })
+        throw ('Voucher date validation rejected. REQUESTED={0} TOTAL={1} MISSING_DATE={2} INVALID_DATE={3} OUTSIDE_DATE={4} DISTINCT_DATES={5} RETURNED_DATE_COUNTS={6}. No IDs or voucher contents emitted.' -f $Day.ToString('yyyy-MM-dd'),$vouchers.Count,$missing,$invalid,$outside,$observed.Count,($dateCounts -join ','))
     }
     foreach ($v in $vouchers) {
         $g=$v.SelectSingleNode("./*[local-name()='GUID']")
@@ -96,15 +105,46 @@ function Invoke-CooDayFingerprint {
             $reply=$client.PostAsync("http://127.0.0.1:$LocalPort/",$body).GetAwaiter().GetResult()
             try {
                 if (-not $reply.IsSuccessStatusCode) { throw "Local export HTTP $([int]$reply.StatusCode); no redirect followed." }
-                return (Get-CooVoucherFingerprint -Bytes ($reply.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()) -Day $Day)
+                return (Get-CooVoucherFingerprint -Bytes ($reply.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()) -Day $Day -CompanyName $CompanyName)
             } finally { $reply.Dispose() }
         } finally { $body.Dispose() }
     } finally { $client.Dispose(); $handler.Dispose() }
 }
 
+# Explicit local report export supplied by the owner. Never read the Tally
+# installation/data tree, network drives, links, or an unbounded file.
+function Get-CooLocalExportBytes {
+    param([string]$Path,[string]$Root)
+    if ($Path -notmatch '^[A-Za-z]:\\[^:]+$' -or [IO.Path]::GetExtension($Path) -ine '.xml') { throw 'Use an absolute local .xml export path only.' }
+    $full=[IO.Path]::GetFullPath($Path)
+    $rootFull=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+    if ($full.StartsWith(($rootFull+'\'),[StringComparison]::OrdinalIgnoreCase)) { throw 'Keep the export outside the Tally installation and data tree.' }
+    $drive=[IO.Path]::GetPathRoot($full).TrimEnd('\')
+    $disk=Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$drive'"
+    if ($null -eq $disk -or $disk.DriveType -notin @(2,3)) { throw 'Export must be on a local disk.' }
+    $item=Get-Item -LiteralPath $full -ErrorAction Stop
+    if ($item -isnot [IO.FileInfo]) { throw 'Export must be a regular XML file.' }
+    while ($null -ne $item) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Linked export paths are refused.' }
+        if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent }
+    }
+    $stream=[IO.File]::Open($full,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        if ($stream.Length -le 0 -or $stream.Length -gt 33554432) { throw 'Empty or oversized export file.' }
+        $reader=[IO.BinaryReader]::new($stream)
+        try {
+            $length=[int]$stream.Length
+            [byte[]]$bytes=$reader.ReadBytes($length)
+            if ($bytes.Length -ne $length) { throw 'Incomplete local export.' }
+            return ,$bytes
+        } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Invoke-CooReconciliation {
-    param([string]$Root,[string]$Data,[string]$CompanyName,[string[]]$SampleDates,[int]$LocalPort,[string]$VerifiedProbe)
+    param([string]$Root,[string]$Data,[string]$CompanyName,[string[]]$SampleDates,[int]$LocalPort,[string]$VerifiedProbe,[string]$LocalExport)
     if ($null -eq $SampleDates -or $SampleDates.Count -lt 1 -or $SampleDates.Count -gt 2) { throw 'Specify one or two historical ISO dates only.' }
+    if ($LocalExport -and $SampleDates.Count -ne 1) { throw 'A local export must correspond to exactly one sample date.' }
     $days=@(foreach ($d in $SampleDates) {
         $parsed=[datetime]::ParseExact($d,'yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
         if ($parsed.Date -ge [datetime]::Today) { throw 'Only historical dates are accepted.' }
@@ -120,18 +160,29 @@ function Invoke-CooReconciliation {
         $companies=@(Invoke-CooCompanyExport -LocalPort $LocalPort)
         if ($companies.Count -ne 1 -or $companies[0] -cne $CompanyName) { throw 'Exactly the approved company must be loaded; no alternate company accepted.' }
         if ((Get-CooVerifiedListeners -Exe $exe -LocalPort $LocalPort) -ne $pidVerified) { throw 'Tally process changed.' }
+        if ($LocalExport) {
+            Write-Host 'Local file reconciliation: confirm the XML was exported from the approved copied company for the requested day only.'
+            if ((Read-Host 'Type EXPORT to confirm the local file provenance') -cne 'EXPORT') { throw 'Local export provenance not confirmed.' }
+            $localRow=Get-CooVoucherFingerprint -Bytes (Get-CooLocalExportBytes -Path $LocalExport -Root $Root) -Day $day -CompanyName $CompanyName
+            if ((Get-CooVerifiedListeners -Exe $exe -LocalPort $LocalPort) -ne $pidVerified) { throw 'Tally process changed; result discarded.' }
+            $localAfter=@(Invoke-CooCompanyExport -LocalPort $LocalPort)
+            if ($localAfter.Count -ne 1 -or $localAfter[0] -cne $CompanyName) { throw 'Loaded company changed; local result discarded.' }
+            Write-Host ("SOURCE=LOCAL_FILE DATE={0} COUNT={1} ID_SHA256={2}" -f $localRow.Date,$localRow.Count,$localRow.IdSha256) -ForegroundColor Green
+        }
+        Start-Sleep -Seconds 2
         $row=Invoke-CooDayFingerprint -LocalPort $LocalPort -CompanyName $CompanyName -Day $day
         if ((Get-CooVerifiedListeners -Exe $exe -LocalPort $LocalPort) -ne $pidVerified) { throw 'Tally process changed; result discarded.' }
         $after=@(Invoke-CooCompanyExport -LocalPort $LocalPort)
         if ($after.Count -ne 1 -or $after[0] -cne $CompanyName) { throw 'Loaded company changed; result discarded.' }
-        Write-Host ("DATE={0} COUNT={1} ID_SHA256={2}" -f $row.Date,$row.Count,$row.IdSha256) -ForegroundColor Green
+        Write-Host ("SOURCE=API DATE={0} COUNT={1} ID_SHA256={2}" -f $row.Date,$row.Count,$row.IdSha256) -ForegroundColor Green
+        if ($LocalExport -and ($localRow.Count -ne $row.Count -or $localRow.IdSha256 -cne $row.IdSha256)) { throw 'API and local file differ; do not synchronize.' }
     }
-    Write-Host 'Completed export-only reconciliation samples. No individual voucher data, files, Supabase writes or Tally imports.'
+    Write-Host 'Completed export-only reconciliation samples. No individual voucher data emitted, file writes, Supabase writes or Tally imports.'
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         if ([string]::IsNullOrWhiteSpace($ProbePath)) { $ProbePath=Join-Path $PSScriptRoot 'NABIAD-COO-Tally-ReadOnly-Check.ps1' }
-        Invoke-CooReconciliation -Root $InstallRoot -Data $DataDirectory -CompanyName $Company -SampleDates @($Date1,$Date2 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -LocalPort $Port -VerifiedProbe $ProbePath
+        Invoke-CooReconciliation -Root $InstallRoot -Data $DataDirectory -CompanyName $Company -SampleDates @($Date1,$Date2 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -LocalPort $Port -VerifiedProbe $ProbePath -LocalExport $ExportFile
     } catch { Write-Host ("STOP: " + $_.Exception.Message) -ForegroundColor Red; exit 1 }
 }
