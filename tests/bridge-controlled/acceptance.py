@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.error
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -114,7 +115,16 @@ def run():
     cfg={"supabase_url":api,"companies":[CO],"supabase_anon_key":anon}
     hdr={"apikey":anon,"Authorization":"Bearer "+token}
     def apply(items):
-        return cb.apply_rows(cfg,hdr,CO,items)
+        try:
+            return cb.apply_rows(cfg,hdr,CO,items)
+        except urllib.error.HTTPError as exc:
+            # Only in synthetic CI, never the runtime: error code and message,
+            # with no request, auth header, detail, hint, raw XML or payload logged.
+            try:
+                error=json.loads(exc.read(8192))
+                print("SYNTHETIC_RPC_FAILURE",exc.code,error.get("code"),str(error.get("message",""))[:240],flush=True)
+            except Exception: print("SYNTHETIC_RPC_FAILURE",exc.code,flush=True)
+            raise
     with patch.object(coo_boundary,"LIVE_ACTIVATION_APPROVED",True),patch.object(cb,"require_coo_url",fixture_guard),patch.object(bridge,"require_coo_url",fixture_guard):
         first=apply(rows[163:263]);assert first=={"inserted_financial":100},first
         all1=apply(rows)
