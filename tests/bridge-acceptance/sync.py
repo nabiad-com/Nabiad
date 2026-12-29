@@ -91,6 +91,9 @@ def run():
     sql(f"DELETE FROM public.profiles WHERE id = '{uid}'; INSERT INTO public.tally_bridge_users(user_id) VALUES ('{uid}');")
     token=login(email,password)
     bad=login(other_email,other_password)
+    wrong_login=call("POST","/auth/v1/token?grant_type=password",{"email":email,"password":"incorrect-synthetic-password"})
+    assert wrong_login[0] in (400,401,403)
+    print("PASS incorrect password refused",flush=True)
     assert rows(token,"profiles?id=eq."+uid)==[], "registered identity must be profile-less"
     sample={"company":"Co A","guid":"denied-test","vdate":"2026-11-02","amount":0,"entries":[]}
     denied(call("POST","/rest/v1/tally_vouchers",sample), "anonymous mirror insert")
@@ -114,6 +117,19 @@ def run():
     sql(proposal)
     sql(f"INSERT INTO coo_bridge_fixture.company_access(user_id,company) VALUES ('{uid}','Co A'); NOTIFY pgrst, 'reload schema';")
     denied(call("POST","/rest/v1/tally_vouchers",wrong,token=token), "prototype other-company mirror insert")
+    sql("INSERT INTO public.tally_vouchers(company,guid,vdate,amount) VALUES ('Co B','scope-existing','2026-11-02',17);")
+    assert not rows(token,"tally_vouchers?company=eq.Co%20B")
+    call("PATCH","/rest/v1/tally_vouchers?company=eq.Co%20B&guid=eq.scope-existing",{"amount":99},token=token)
+    observed=success(call("GET","/rest/v1/tally_vouchers?company=eq.Co%20B&guid=eq.scope-existing&select=amount",token=admin,key=admin),"fixture verification")
+    assert len(observed)==1 and float(observed[0]["amount"])==17
+    print("PASS prototype denies cross-company read and update",flush=True)
+    for table,payload in [
+        ("tally_ledgers",{"company":"Co B","name":"Scope probe"}),
+        ("tally_groups",{"company":"Co B","name":"Scope probe"}),
+        ("tally_stock",{"company":"Co B","as_of":"2026-11-30","value":0}),
+        ("tally_sync_runs",{"company":"Co B","kind":"daybook","ok":True})
+    ]:
+        denied(call("POST","/rest/v1/"+table,payload,token=token), "prototype other-company "+table)
     # Actual bridge runtime consumes synthetic Tally XML and syncs local PostgREST.
     server, handler=mock_tally.start()
     local_tally=f"http://127.0.0.1:{server.server_address[1]}"
