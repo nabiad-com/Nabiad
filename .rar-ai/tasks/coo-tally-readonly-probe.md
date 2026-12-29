@@ -5,3 +5,6 @@ Windows CI uses a synthetic local HTTP fixture and process/listener stubs. Actua
 
 ## Bounded data identity reconciliation
 Initial Windows probe CI passed 16/16. The owner reported a successful actual local company-only export. Add a bounded single-company, at most two historical dates Day Book export that prints counts and canonical SHA-256 of normalized voucher identifiers only. No individual financial records, original endpoint, database upload, posting, scheduling or production changes. Actual hash comparison and Windows CI remain required.
+
+## Actual workstation date-guard stop — 2026-12-29
+Owner reported the company and local listener passed, but the first Day Book response failed the strict voucher date guard. No financial records were emitted and no synchronization was performed. Align request with documented DayBook and typed date variables; accept only explicit full-year voucher date formats and reject missing, ambiguous or out-of-window dates with aggregate counters only. Added regression cases for typed requests, equivalent canonical digest, wrong/missing/duplicate/nested dates and sanitized XML errors. Actual Windows workstation retry remains required after isolated CI; no activation, merge, deployment or database writes.
