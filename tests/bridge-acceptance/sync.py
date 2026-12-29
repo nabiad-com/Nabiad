@@ -2,6 +2,7 @@
 Only the test harness substitutes an exact loopback origin for the production guard.
 No service key enters the bridge; no real Tally or posting action is invoked.
 """
+import base64
 import concurrent.futures
 import json
 import os
@@ -73,6 +74,16 @@ def login(email,pwd):
 def rows(token, path):
     return success(call("GET", "/rest/v1/"+path, token=token), "select "+path.split("?")[0])
 
+def revoke_session_fixture(token):
+    # Decode only to locate the synthetic session row; Auth/PostgREST validates
+    # the actual signed token. Never print JWT or session ID.
+    payload=token.split(".")[1]
+    claims=json.loads(base64.urlsafe_b64decode(payload+"="*(-len(payload)%4)))
+    sid=claims["session_id"]
+    assert re.fullmatch(r"[a-f0-9-]{36}",sid)
+    sql(f"DELETE FROM auth.sessions WHERE id='{sid}';")
+    return sid
+
 def require_fixture_url(url):
     u=urllib.parse.urlsplit(url)
     assert (u.scheme,u.netloc)==tuple(urllib.parse.urlsplit(api)[:2])
@@ -113,6 +124,16 @@ def run():
     else:
         assert scope[0] in (401,403)
     sql("DELETE FROM public.tally_vouchers WHERE company='Co B' AND guid='scope-probe';")
+    revoke_session_fixture(token)
+    stale={"company":"Co A","guid":"stale-session-probe","vdate":"2026-11-02","amount":0}
+    stale_result=call("POST","/rest/v1/tally_vouchers",stale,token=token)
+    print("BASELINE revoked-session JWT HTTP",stale_result[0],flush=True)
+    if 200<=stale_result[0]<300:
+        print("FINDING baseline bridge policy trusts existing JWT after session revocation",flush=True)
+    else:
+        assert stale_result[0] in (401,403)
+    sql("DELETE FROM public.tally_vouchers WHERE guid='stale-session-probe';")
+    token=login(email,password)
     proposal=pathlib.Path(__file__).with_name("scope-prototype.sql").read_text()
     sql(proposal)
     sql(f"INSERT INTO coo_bridge_fixture.company_access(user_id,company) VALUES ('{uid}','Co A'); NOTIFY pgrst, 'reload schema';")
@@ -191,6 +212,9 @@ def run():
     finally:
         server.shutdown(); server.server_close()
         os.environ.pop("TALLY_BRIDGE_EMAIL",None);os.environ.pop("TALLY_BRIDGE_PASSWORD",None)
+    revoke_session_fixture(token)
+    denied(call("POST","/rest/v1/tally_vouchers",sample,token=token), "prototype revoked session rejects existing JWT")
+    token=login(email,password)
     sql(f"DELETE FROM public.tally_bridge_users WHERE user_id='{uid}';")
     denied(call("POST","/rest/v1/tally_vouchers",sample,token=token), "revoked bridge registration rejects existing JWT")
     print("PASS disposable sync acceptance; prototype not a production migration",flush=True)

@@ -1,6 +1,25 @@
 -- DISPOSABLE TEST ONLY. Never deploy or apply to a managed project.
 -- Test whether restrictive company policies preserve mirror writes while denying
 -- cross-company writes. Does not authorize posting RPCs or change production.
+-- Match the current app's owned-session boundary without assigning a human role.
+-- Prototype only; review all existing callers before proposing a real migration.
+CREATE OR REPLACE FUNCTION public.is_tally_bridge() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.tally_bridge_users b
+      JOIN auth.users u ON u.id=b.user_id
+      JOIN auth.sessions s ON s.user_id=b.user_id
+     WHERE b.user_id=(SELECT auth.uid())
+       AND s.id::text=(SELECT auth.jwt()->>'session_id')
+       AND (s.not_after IS NULL OR s.not_after>now())
+       AND (u.banned_until IS NULL OR u.banned_until<=now())
+       AND COALESCE((SELECT auth.jwt()->>'is_anonymous'),'false')<>'true'
+       AND NOT EXISTS (SELECT 1 FROM public.profiles p WHERE p.id=b.user_id)
+  )
+$$;
+REVOKE ALL ON FUNCTION public.is_tally_bridge() FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.is_tally_bridge() TO authenticated;
+
 CREATE SCHEMA coo_bridge_fixture;
 CREATE TABLE coo_bridge_fixture.company_access (
   user_id uuid NOT NULL REFERENCES public.tally_bridge_users(user_id) ON DELETE CASCADE,
