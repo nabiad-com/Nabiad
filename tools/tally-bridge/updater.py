@@ -10,6 +10,7 @@ Two modes, chosen by how the app was started:
 
 Nothing here touches Tally or the database. Settings, the saved login and logs are never part of an update."""
 import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
+from coo_boundary import require_updater, ActivationBlocked
 
 REPO = "nabiad-com/Nabiad"
 BRANCH = "main"
@@ -34,6 +35,13 @@ VERSION_LINE = re.compile(rb'^APP_VERSION = "([^"]+)"', re.M)
 
 class UpdateError(Exception):
     """A readable reason an update did not happen (shown to the person as it is)."""
+
+def require_approved_update():
+    try:
+        require_updater()
+    except ActivationBlocked as exc:
+        raise UpdateError(str(exc)) from None
+
 
 
 # ---------------------------------------------------------------- small helpers
@@ -69,6 +77,7 @@ def _request(url, version="1"):
 
 
 def http_get(url, max_bytes=MAX_FILE, timeout=TIMEOUT):
+    require_approved_update()
     try:
         with urllib.request.urlopen(_request(url), timeout=timeout) as r:
             data = r.read(max_bytes + 1)
@@ -83,6 +92,7 @@ def http_get(url, max_bytes=MAX_FILE, timeout=TIMEOUT):
 
 def http_download(url, path, max_bytes=MAX_INSTALLER, progress=None, timeout=60):
     """Stream to a file (installer can be large). Returns the SHA-256 of what was written."""
+    require_approved_update()
     h = hashlib.sha256(); got = 0
     try:
         with urllib.request.urlopen(_request(url), timeout=timeout) as r, open(path, "wb") as out:
@@ -133,6 +143,7 @@ def validate_manifest(m):
 
 
 def fetch_manifest(base=None):
+    require_approved_update()
     raw = http_get((base or RAW_BASE) + MANIFEST_NAME, max_bytes=MAX_MANIFEST)
     try:
         return validate_manifest(json.loads(raw.decode("utf-8")))
@@ -179,6 +190,7 @@ def _release_sha(setup, assets):
 
 def check(local_version, frozen=False, base=None, releases_url=None, installer_prefix=None):
     """Returns {"status": "uptodate"|"available", "mode": "source"|"installer", "version", "notes_en", "notes_bn", ...}."""
+    require_approved_update()
     if not frozen:
         m = fetch_manifest(base)
         status = "available" if is_newer(m["version"], local_version) else "uptodate"
@@ -210,6 +222,7 @@ def _restore(here, backup, names):
 
 def apply_source_update(manifest, here, base=None, progress=None):
     """Download, verify, back up, replace. Returns {"updated": [...], "backup": path, "version": str}."""
+    require_approved_update()
     base = base or RAW_BASE
     manifest = validate_manifest(dict(manifest))
     todo = [n for n, sha in manifest["files"].items() if sha256_file(os.path.join(here, n)) != sha]
@@ -307,6 +320,7 @@ def last_backup_version(here):
 
 def rollback(here):
     """Put the files of the newest backup back. The used backup is retired so a second call goes one step further back."""
+    require_approved_update()
     names = _backups(here)
     if not names:
         raise UpdateError("There is no backup to restore")
@@ -330,6 +344,7 @@ def rollback(here):
 
 # ---------------------------------------------------------------- packaged mode
 def download_installer(info, dest_dir, progress=None):
+    require_approved_update()
     os.makedirs(dest_dir, exist_ok=True)
     path = os.path.join(dest_dir, os.path.basename(info["name"]))
     sha = http_download(info["url"], path, progress=progress)
@@ -347,6 +362,7 @@ def _detached_flags():
 
 
 def run_installer(path):
+    require_approved_update()
     subprocess.Popen([path, "/SILENT", "/SUPPRESSMSGBOXES", "/NOCANCEL", "/CLOSEAPPLICATIONS"], close_fds=True, creationflags=_detached_flags(),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -367,5 +383,6 @@ def restart_command(here, frozen=False, extra=("--after-update",)):
 
 def restart_app(here, frozen=False, extra=("--after-update",)):
     """Start the new window; it waits for this one to release the single-window lock."""
+    require_approved_update()
     subprocess.Popen(restart_command(here, frozen, extra), cwd=here, close_fds=True, creationflags=_detached_flags(),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

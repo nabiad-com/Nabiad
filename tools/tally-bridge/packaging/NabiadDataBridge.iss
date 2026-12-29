@@ -29,11 +29,6 @@ Name: "{autoprograms}\NABIAD COO DATA BRIDGE"; Filename: "{app}\NabiadDataBridge
 Name: "{autodesktop}\NABIAD COO DATA BRIDGE"; Filename: "{app}\NabiadDataBridge.exe"; Tasks: desktopicon
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-[Run]
-Filename: "{app}\NabiadDataBridge.exe"; Description: "Start NABIAD COO DATA BRIDGE"; Flags: nowait postinstall skipifsilent
-; in-app update runs this installer silently: start the new version when it is done
-Filename: "{app}\NabiadDataBridge.exe"; Parameters: "--after-update"; Flags: nowait skipifnotsilent
-[UninstallRun]
-; remove the nightly task so it does not point to a deleted program
-Filename: "schtasks.exe"; Parameters: "/Delete /TN NabiadCOOBridgeNightly /F"; Flags: runhidden; RunOnceId: "RemoveNightlyTask"
+; OFFLINE ACCEPTANCE: installer deliberately does not launch the app.
+; OFFLINE ACCEPTANCE: uninstall does not modify any scheduled task.
 ; config.json, bridge_state.json, logs and the encrypted login are left in place on purpose (delete the folder to remove them).
