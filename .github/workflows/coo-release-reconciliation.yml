@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   full-supabase:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-release-reconciliation'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -97,7 +97,7 @@ jobs:
           path: ${{ runner.temp }}/rel-evidence/
           retention-days: 14
   legacy-db:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-release-reconciliation'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -119,7 +119,7 @@ jobs:
           name: coo-reconciliation-legacy-db
           path: ${{ runner.temp }}/rel-db/
   legacy-browser:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-release-reconciliation'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
