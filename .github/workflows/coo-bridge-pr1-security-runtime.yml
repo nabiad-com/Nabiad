@@ -160,7 +160,17 @@ jobs:
             $p = Start-Process -FilePath $exe -WorkingDirectory $dest -ArgumentList $Arguments -PassThru
             try { Wait-Process -Id $p.Id -Timeout 60 -ErrorAction Stop } catch { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw }
             $p.WaitForExit()
-            if ($p.ExitCode -ne $Expected) { throw "Unexpected runtime exit: $($p.ExitCode) expected $Expected" }
+            if ($p.ExitCode -ne $Expected) {
+              "FAIL packaged $($Arguments[0]): exit $($p.ExitCode), expected $Expected" | Tee-Object -Append "$out/runtime.log"
+              try {
+                Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction Stop |
+                  Where-Object { $_.Message -match 'NabiadDataBridge' } |
+                  Format-List TimeCreated, Id, ProviderName, Message | Out-File "$out/windows-crash-events.txt"
+              } catch {
+                "Application event query: $($_.Exception.Message)" | Out-File "$out/windows-crash-events.txt"
+              }
+              throw "Unexpected runtime exit: $($p.ExitCode) expected $Expected"
+            }
             "PASS packaged $($Arguments[0]) exited $Expected" | Tee-Object -Append "$out/runtime.log"
           }
           Invoke-Isolated @('--engine') 6
