@@ -37,7 +37,15 @@ function Get-CooEvidenceField {
             $reason=if ($fields.Count -eq 0) { 'MISSING' } else { 'BLANK' }
         }
     }
-    if ($reason) { throw ("Content field rejected. SCOPE={0} FIELD={1} REASON={2}. No raw data emitted." -f $scope,$Name,$reason) }
+    if ($reason) {
+        if ($scope -eq 'LEDGER' -and $Name -eq 'LEDGERNAME' -and $reason -in @('MISSING','BLANK')) {
+            $elements=$Node.SelectNodes('./*').Count
+            $amounts=$Node.SelectNodes("./*[local-name()='AMOUNT']").Count
+            $otherNodes=$Node.ChildNodes.Count-$elements
+            throw ("Content field rejected. SCOPE=LEDGER FIELD=LEDGERNAME REASON={0} ELEMENT_CHILDREN={1} AMOUNT_ELEMENTS={2} OTHER_CHILD_NODES={3} ATTRIBUTES={4}. No raw data emitted." -f $reason,$elements,$amounts,$otherNodes,$Node.Attributes.Count)
+        }
+        throw ("Content field rejected. SCOPE={0} FIELD={1} REASON={2}. No raw data emitted." -f $scope,$Name,$reason)
+    }
     return $value
 }
 function Add-CooEvidenceRecord {
@@ -49,7 +57,7 @@ function Get-CooContentEvidence {
     param([Xml.XmlNodeList]$Vouchers,[string]$CompanyName,[datetime]$Day)
     $records=[Collections.Generic.List[string]]::new()
     $types=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    $ledger=0; $inventory=0; $alloc=0; $empty=0
+    $ledger=0; $inventory=0; $alloc=0; $empty=0; $emptyLedger=0
     Add-CooEvidenceRecord -Records $records -Fields @('COO-CONTENT-v1',$CompanyName,$Day.ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture))
     foreach ($v in $Vouchers) {
         $guid=Get-CooEvidenceField -Node $v -Name 'GUID'
@@ -61,13 +69,22 @@ function Get-CooContentEvidence {
         if (-not $type -or $type.Length -gt 300 -or $type -match '[\x00-\x1F\x7F]') { throw 'Voucher type unavailable for content evidence.' }
         $null=$types.Add($type)
         Add-CooEvidenceRecord -Records $records -Fields @('voucher',$id,$type,(Get-CooEvidenceField -Node $v -Name 'VOUCHERNUMBER'),(Get-CooEvidenceField -Node $v -Name 'ALTERID'),(Get-CooEvidenceField -Node $v -Name 'ISCANCELLED'))
-        $row=0
+        $row=0; $entryCount=0
         foreach ($child in $v.SelectNodes('./*')) {
             if ($child.LocalName -match '^(ALLLEDGERENTRIES|LEDGERENTRIES)\.LIST$') {
-                $row++; $ledger++
+                $row++
+                # A literally empty list is structural evidence, not an accounting row.
+                # Preserve its position and tag in the digest. Any populated or attributed
+                # list must still contain a valid LEDGERNAME and AMOUNT.
+                if (-not $child.HasChildNodes -and $child.Attributes.Count -eq 0) {
+                    $emptyLedger++
+                    Add-CooEvidenceRecord -Records $records -Fields @('empty-ledger-list',$id,[string]$row,$child.LocalName)
+                    continue
+                }
+                $entryCount++; $ledger++
                 Add-CooEvidenceRecord -Records $records -Fields @('ledger',$id,[string]$row,(Get-CooEvidenceField -Node $child -Name 'LEDGERNAME' -Required),(Get-CooEvidenceField -Node $child -Name 'AMOUNT' -Required))
             } elseif ($child.LocalName -match '^(ALLINVENTORYENTRIES|INVENTORYENTRIES)(IN|OUT)?\.LIST$') {
-                $row++; $inventory++
+                $row++; $entryCount++; $inventory++
                 $actual=Get-CooEvidenceField -Node $child -Name 'ACTUALQTY'
                 $billed=Get-CooEvidenceField -Node $child -Name 'BILLEDQTY'
                 if (-not $actual -and -not $billed) { throw 'Inventory quantity unavailable for content evidence.' }
@@ -79,19 +96,19 @@ function Get-CooContentEvidence {
                 }
             }
         }
-        if ($row -eq 0) { $empty++ }
+        if ($entryCount -eq 0) { $empty++ }
     }
     [string[]]$sorted=$records.ToArray()
     [Array]::Sort($sorted,[StringComparer]::Ordinal)
     $sha=[Security.Cryptography.SHA256]::Create()
     try { $digest=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($sorted -join [char]10))))).Replace('-','').ToLowerInvariant() }
     finally { $sha.Dispose() }
-    return [pscustomobject]@{ContentSha256=$digest; TypeCount=$types.Count; LedgerRows=$ledger; InventoryRows=$inventory; AllocationRows=$alloc; NoEntryVouchers=$empty}
+    return [pscustomobject]@{ContentSha256=$digest; TypeCount=$types.Count; LedgerRows=$ledger; InventoryRows=$inventory; AllocationRows=$alloc; NoEntryVouchers=$empty; EmptyLedgerLists=$emptyLedger}
 }
 function Write-CooContentEvidence {
     param([string]$Source,$Result)
     $e=$Result.ContentEvidence
-    Write-Host ("SOURCE={0} DATE={1} CONTENT_SHA256={2} DISTINCT_TYPES={3} LEDGER_ROWS={4} INVENTORY_ROWS={5} ACCOUNTING_ALLOCATION_ROWS={6} NO_ENTRY_VOUCHERS={7}" -f $Source,$Result.Date,$e.ContentSha256,$e.TypeCount,$e.LedgerRows,$e.InventoryRows,$e.AllocationRows,$e.NoEntryVouchers)
+    Write-Host ("SOURCE={0} DATE={1} CONTENT_SHA256={2} DISTINCT_TYPES={3} LEDGER_ROWS={4} INVENTORY_ROWS={5} ACCOUNTING_ALLOCATION_ROWS={6} NO_ENTRY_VOUCHERS={7} EMPTY_LEDGER_LISTS={8}" -f $Source,$Result.Date,$e.ContentSha256,$e.TypeCount,$e.LedgerRows,$e.InventoryRows,$e.AllocationRows,$e.NoEntryVouchers,$e.EmptyLedgerLists)
 }
 
 function Get-CooVoucherFingerprint {

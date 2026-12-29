@@ -115,4 +115,29 @@ CheckEvidenceStop ($rich.Replace('<STOCKITEMNAME>Example Item</STOCKITEMNAME>','
 CheckEvidenceStop ($rich.Replace('<LEDGERNAME>Example Revenue</LEDGERNAME>','')) 'ACCOUNTING_ALLOCATION' 'LEDGERNAME' 'MISSING'
 CheckEvidenceStop ($rich.Replace('<VOUCHERNUMBER>101</VOUCHERNUMBER>','<VOUCHERNUMBER><SECRET>synthetic-private</SECRET></VOUCHERNUMBER>')) 'VOUCHER' 'VOUCHERNUMBER' 'NESTED'
 
+# Empty direct-ledger containers are represented in the digest, never counted as rows.
+$placeholder='<ALLLEDGERENTRIES.LIST/>'
+$withPlaceholder=$rich.Replace('</ALLLEDGERENTRIES.LIST>','</ALLLEDGERENTRIES.LIST>'+$placeholder)
+$pe=Evidence $withPlaceholder
+Check $ev.ContentEvidence.EmptyLedgerLists 0 'no empty ledger lists in original fixture'
+Check $pe.ContentEvidence.EmptyLedgerLists 1 'empty ledger container counted separately'
+Check $pe.ContentEvidence.LedgerRows $ev.ContentEvidence.LedgerRows 'empty container is not a ledger row'
+Check $pe.IdSha256 $ev.IdSha256 'empty container does not alter identity'
+Check ($pe.ContentEvidence.ContentSha256 -cne $ev.ContentEvidence.ContentSha256) $true 'empty container included in content digest'
+Check (Evidence $withPlaceholder).ContentEvidence.ContentSha256 $pe.ContentEvidence.ContentSha256 'empty container digest repeatable'
+$emptyOnly='<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20260102</DATE><GUID>alpha-1</GUID><LEDGERENTRIES.LIST/></VOUCHER></ENVELOPE>'
+$eo=Evidence $emptyOnly
+Check $eo.ContentEvidence.NoEntryVouchers 1 'empty ledger list alone is not entry coverage'
+Check $eo.ContentEvidence.LedgerRows 0 'empty ledger list alone produces zero ledger rows'
+function CheckLedgerNameShape([string]$Xml,[string]$Expected,[string]$TestName) {
+    $message=''
+    try { Evidence $Xml | Out-Null } catch { $message=$_.Exception.Message }
+    Check $message ("Content field rejected. SCOPE=LEDGER FIELD=LEDGERNAME "+$Expected+". No raw data emitted.") $TestName
+}
+CheckLedgerNameShape ($rich.Replace('<LEDGERNAME>Example Debtor</LEDGERNAME>','')) 'REASON=MISSING ELEMENT_CHILDREN=1 AMOUNT_ELEMENTS=1 OTHER_CHILD_NODES=0 ATTRIBUTES=0' 'populated ledger missing name rejected'
+CheckLedgerNameShape ($rich.Replace('<LEDGERNAME>Example Debtor</LEDGERNAME>','<LEDGERNAME/>')) 'REASON=BLANK ELEMENT_CHILDREN=2 AMOUNT_ELEMENTS=1 OTHER_CHILD_NODES=0 ATTRIBUTES=0' 'blank ledger name rejected'
+CheckLedgerNameShape ($withPlaceholder.Replace($placeholder,'<ALLLEDGERENTRIES.LIST PRIVATE="secret"/>')) 'REASON=MISSING ELEMENT_CHILDREN=0 AMOUNT_ELEMENTS=0 OTHER_CHILD_NODES=0 ATTRIBUTES=1' 'attributed ledger container rejected'
+CheckLedgerNameShape ($withPlaceholder.Replace($placeholder,'<ALLLEDGERENTRIES.LIST>synthetic-private</ALLLEDGERENTRIES.LIST>')) 'REASON=MISSING ELEMENT_CHILDREN=0 AMOUNT_ELEMENTS=0 OTHER_CHILD_NODES=1 ATTRIBUTES=0' 'text ledger container rejected'
+CheckLedgerNameShape ($withPlaceholder.Replace($placeholder,'<ALLLEDGERENTRIES.LIST><PRIVATE/></ALLLEDGERENTRIES.LIST>')) 'REASON=MISSING ELEMENT_CHILDREN=1 AMOUNT_ELEMENTS=0 OTHER_CHILD_NODES=0 ATTRIBUTES=0' 'unknown child ledger container rejected'
+
 Write-Host 'All reconciliation checks passed. No real Tally or Supabase.'

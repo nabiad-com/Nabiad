@@ -21,3 +21,7 @@ Windows CI for v2 passed 45 checks (run 52474267760). On the actual approved PC,
 ## Workstation v4 stop — 2026-12-29
 - Owner-reported v4 hashes, independent installation, loopback listener and exactly one approved company passed. Selected-content validation stopped on a missing or unsupported field; no content acceptance, raw data, or writes reported.
 - Add allowlisted scope, field and reason to the existing fail-closed field validator. No acceptance rule or digest semantics relaxed. Retry on the independent copy only; share STOP or aggregate evidence, never XML. Windows synthetic checks and owner workstation retry required before advancing.
+
+## Workstation v5 result — 2026-12-29
+- Owner reports verified package, independent installation and single approved company; content stop SCOPE=LEDGER FIELD=LEDGERNAME REASON=MISSING. Exact XML shape is not yet known; no content acceptance or sync.
+- Distinguish strictly childless, attribute-free direct ledger-list containers from populated ledger rows: record empty container position/tag in content digest and count separately; no accounting row inferred. Populated or attributed list still requires name and amount. Rejected missing/blank direct name reports structural counts only. No arbitrary XML names or raw values output. Synthetic tests then owner workstation retry required.
