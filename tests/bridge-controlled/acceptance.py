@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.parse
 import urllib.error
+import urllib.request
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -62,37 +63,40 @@ def read(token,table,company=CO,key=None):
         result+=page
         if len(page)<200: return result
 def admin_mfa():
-    # Reuse the already verified release owner and the same pinned Supabase JS
-    # Auth client as the release acceptance. Tokens stay in process memory:
-    # subprocess stdout is captured privately, never included in CI artifacts.
-    js=r"""const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
-const {createClient}=require('@supabase/supabase-js');
-const seed=JSON.parse(fs.readFileSync(process.env.REL_SEED,'utf8'));
-assert.match(process.env.API_URL,/^http:\/(localhost|127\.0\.0\.1):54321$/);
-assert.equal(seed.email,'owner@example.test');
-const c=createClient(process.env.API_URL,process.env.ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-const ok=(r,step)=>{if(r.error)throw Error(step+' '+(r.error.code||r.error.status||'failed'));return r.data};
-function totp(secret){let bits=0,v=0,b=[];for(const ch of secret.replace(/=/g,'').toUpperCase()){v=(v<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);bits+=5;if(bits>=8){b.push((v>>>(bits-8))&255);bits-=8}}const x=Buffer.alloc(8);x.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=crypto.createHmac('sha1',Buffer.from(b)).update(x).digest();return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1e6).padStart(6,'0')}
-(async()=>{const a1=ok(await c.auth.signInWithPassword({email:seed.email,password:seed.password}),'owner login').session.access_token;
-const f=ok(await c.auth.mfa.enroll({factorType:'totp',friendlyName:'Disposable TOTP'}),'MFA enroll');
-if(Date.now()%30000>25000)await new Promise(r=>setTimeout(r,6000));
-ok(await c.auth.mfa.challengeAndVerify({factorId:f.id,code:totp(f.totp.secret)}),'MFA verify');
-const a2=ok(await c.auth.getSession(),'MFA session').session.access_token;
-assert.equal(JSON.parse(Buffer.from(a2.split('.')[1],'base64url')).aal,'aal2');
-process.stdout.write(JSON.stringify([a1,a2]));
-})().catch(e=>{console.error('Synthetic Auth step failed:',e.message);process.exitCode=1});
-"""
-    tmp=Path(os.environ["RUNNER_TEMP"])
-    env={**os.environ,"NODE_PATH":str(tmp/"bridge-node/node_modules"),"REL_SEED":str(tmp/"bridge-seed.json")}
-    proc=subprocess.run(["node","-e",js],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=60)
-    if proc.returncode:
-        # No captured response bodies or tokens may escape the harness.
-        print("SYNTHETIC_MFA_FAILURE",str(proc.stderr)[:200] if proc.stderr.startswith("Synthetic Auth step failed:") else "node failure",flush=True)
-        raise AssertionError("Synthetic owner MFA failed")
-    tokens=json.loads(proc.stdout)
-    assert len(tokens)==2 and all(isinstance(t,str) and len(t.split("."))==3 for t in tokens)
+    # Reuse the previously verified release owner, not a fabricated role claim.
+    # TOTP is explicitly enabled only inside this disposable CI stack.
+    seed=json.loads((Path(os.environ["RUNNER_TEMP"])/"bridge-seed.json").read_text())
+    assert seed["email"]=="owner@example.test"
+    aal1=login(seed["email"],seed["password"])
+    def auth_post(path,body,step):
+        assert path.startswith("/auth/v1/factors")
+        req=urllib.request.Request(api+path,data=json.dumps(body).encode(),
+            headers={"apikey":anon,"Authorization":"Bearer "+aal1,"Content-Type":"application/json"},method="POST")
+        assert (urllib.parse.urlsplit(req.full_url).scheme,urllib.parse.urlsplit(req.full_url).netloc)==tuple(urllib.parse.urlsplit(api)[:2])
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),coo_boundary.NoRedirect())
+        try:
+            with opener.open(req,timeout=30) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            try: error=json.loads(exc.read(8192)); code=error.get("error_code") or error.get("code")
+            except Exception: code=None
+            # Never emit token, response body, or any user credentials.
+            print("SYNTHETIC_MFA_FAILURE",step,exc.code,code if isinstance(code,(str,int)) and len(str(code))<100 else "unknown",flush=True)
+            raise AssertionError("Synthetic MFA step failed") from None
+    enroll=auth_post("/auth/v1/factors",{"factor_type":"totp","friendly_name":"Disposable TOTP","issuer":"COO Disposable CI"},"enroll")
+    fid=enroll["id"]; secret=enroll["totp"]["secret"]
+    challenge=auth_post(f"/auth/v1/factors/{fid}/challenge",{},"challenge")
+    if time.time()%30>25: time.sleep(6)
+    padded=secret.upper()+"="*(-len(secret)%8)
+    digest=hmac.new(base64.b32decode(padded),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest()
+    off=digest[-1]&15
+    code=str((struct.unpack(">I",digest[off:off+4])[0]&0x7fffffff)%1000000).zfill(6)
+    verified=auth_post(f"/auth/v1/factors/{fid}/verify",{"challenge_id":challenge["id"],"code":code},"verify")
+    aal2=verified["access_token"]
+    payload=aal2.split(".")[1]
+    assert json.loads(base64.urlsafe_b64decode(payload+"="*(-len(payload)%4)))["aal"]=="aal2"
     print("PASS real synthetic owner TOTP AAL2",flush=True)
-    return tokens
+    return aal1,aal2
 def fixture_guard(url):
     u=urllib.parse.urlsplit(url)
     assert (u.scheme,u.netloc)==tuple(urllib.parse.urlsplit(api)[:2])
