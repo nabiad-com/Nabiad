@@ -1,6 +1,26 @@
 """Desktop control center for Tally mirroring and opt-in Distribution posting."""
 import csv, datetime as dt, json, os, re, shutil, subprocess, sys, time, traceback
 
+# The engine/one-company modes must not import native Qt at all. They are also
+# used by Task Scheduler where a desktop session is not guaranteed. Dispatch
+# to the real guarded runtime before loading any GUI dependencies.
+if __name__ == "__main__" and "--engine" in sys.argv:
+    import nightly_sync
+    sys.argv.remove("--engine")
+    sys.exit(nightly_sync.main())
+if __name__ == "__main__" and "--bridge" in sys.argv:
+    import bridge
+    sys.argv.remove("--bridge")
+    sys.exit(bridge.main(sys.argv[1:]))
+
+# Opt-in diagnostics restricted to the disposable screenshots command; never
+# read credentials or data. A native Qt abort is reported as an actual failure.
+if __name__ == "__main__" and "--coo-offline-smoke" in sys.argv:
+    import faulthandler
+    if sys.stderr is not None:
+        faulthandler.enable()
+        print("COO offline smoke: loading Qt", file=sys.stderr, flush=True)
+
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPixmap, QBrush, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
@@ -1463,6 +1483,8 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nabiad.COODataBridge")
         except Exception:
             pass
+    if "--coo-offline-smoke" in sys.argv and sys.stderr is not None:
+        print("COO offline smoke: creating QApplication", file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
     app.setApplicationName("NABIAD COO DATA BRIDGE")
     app.setQuitOnLastWindowClosed(False)
@@ -1486,6 +1508,8 @@ def main():
         if isinstance(w, Window):
             w.toast(t("t.err", f"{et.__name__}: {ev}"), "error")
     sys.excepthook = hook
+    if offline_smoke and sys.stderr is not None:
+        print("COO offline smoke: creating Window", file=sys.stderr, flush=True)
     w = Window(); w.show()
     if not shot:
         QTimer.singleShot(3000, ensure_shortcuts)

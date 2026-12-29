@@ -117,6 +117,22 @@ jobs:
         run: |
           python -m pip install pyside6-essentials==6.8.3 pyinstaller==6.12.0
           if ($LASTEXITCODE) { throw 'Dependency install failed' }
+      - name: Verify source GUI runtime before freezing
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:PYTHONFAULTHANDLER = '1'
+          Copy-Item config.example.json config.json
+          try {
+            python nabiad_bridge_app.pyw --coo-offline-smoke "$out/source" 2>&1 | Tee-Object "$out/source-runtime.log"
+            if ($LASTEXITCODE -ne 0) { throw "Source GUI smoke failed: $LASTEXITCODE" }
+            foreach ($name in @('overview','connections','scheduler','settings')) {
+              if ((Get-Item "$out/source_$name.png").Length -lt 1000) { throw "Missing source screenshot: $name" }
+            }
+          } finally { Remove-Item config.json -ErrorAction SilentlyContinue }
       - name: Build Windows executable and installer (offline candidate)
         working-directory: candidate/tools/tally-bridge
         shell: pwsh
@@ -156,11 +172,15 @@ jobs:
           if ($installedHash -ne $buildHash) { throw 'Installed binary differs' }
           Copy-Item config.example.json (Join-Path $dest 'config.json')
           $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:PYTHONFAULTHANDLER = '1'
           function Invoke-Isolated([string[]]$Arguments, [int]$Expected) {
-            $p = Start-Process -FilePath $exe -WorkingDirectory $dest -ArgumentList $Arguments -PassThru
-            try { Wait-Process -Id $p.Id -Timeout 60 -ErrorAction Stop } catch { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw }
+            $label = $Arguments[0].TrimStart('-')
+            $p = Start-Process -FilePath $exe -WorkingDirectory $dest -ArgumentList $Arguments -PassThru -RedirectStandardOutput "$out/$label.stdout.log" -RedirectStandardError "$out/$label.stderr.log"
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "Runtime timeout: $label" }
             $p.WaitForExit()
             if ($p.ExitCode -ne $Expected) {
+              Get-Content "$out/$label.stdout.log","$out/$label.stderr.log" -ErrorAction SilentlyContinue | Write-Host
+              if (Test-Path "$dest/app_error_log.txt") { Copy-Item "$dest/app_error_log.txt" "$out/app_error_log.txt" }
               "FAIL packaged $($Arguments[0]): exit $($p.ExitCode), expected $Expected" | Tee-Object -Append "$out/runtime.log"
               try {
                 Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction Stop |

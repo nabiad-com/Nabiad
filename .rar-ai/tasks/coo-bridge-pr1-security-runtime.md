@@ -7,3 +7,10 @@
 - Local checks: 9 security/boundary unit tests passed, 27 existing synthetic fixture regression passed with explicit loopback-only test seam, manifest regenerated and checked. New hosted CI pending; remediation SQL is review-only, not release migration. Actual historical reconciliation data stays private/off-repository.
 - Hard-coded activation and updater locks remain false. No real Tally API or COO production connection, credential save, task installation, posting, update, release, deployment or migration. Installer runs only on a disposable hosted Windows runner. No release binary distributed.
 - Next: validate both hosted jobs and exact screenshots, private historical ID reconciliation, owner review of security SQL/catalog/rollback, explicit approval for any live operation. Historical identity comparison does not prove complete accounting reconciliation.
+
+
+## Hosted checkpoint and runtime correction (2026-12-29)
+- Run 52538118754 at fd98ead05a033f61e3fbb0774075af214668f0e7: disposable SQL/JWT/ACL and real loopback sync PASS, manifest + 9/27 fixture tests PASS, actual installer build PASS, installed --engine FAILED native exit -1073740791 (0xC0000409).
+- Run 52542279729 at d908edc01b8a03c2d24db8905ccfa31fa4617b93: same disposable-sync PASS, installed --engine same native failure. No screenshot or packaged runtime pass claimed.
+- Corrective candidate: dispatch actual guarded engine/bridge routes before native Qt import, make owned console hidden with standard handles retained and UPX disabled, verify source GUI first and retain stdout/stderr on installed executable failure. Same fail-closed activation and no deployment. Rerun hosted acceptance required.
+- Private historical snapshot comparator prepared separately, no company data or fingerprints in this branch; actual workstation comparison pending local execution.

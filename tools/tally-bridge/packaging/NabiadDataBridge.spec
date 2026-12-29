@@ -14,6 +14,6 @@ a = Analysis(
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="NabiadDataBridge", console=False,  # windowed: no black console window
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="NabiadDataBridge", console=True, hide_console="hide-early", upx=False,  # hidden owned console; preserves standard handles and runtime diagnostics
           icon=icon if os.path.exists(icon) else None, version=None)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="NabiadDataBridge")
