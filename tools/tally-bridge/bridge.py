@@ -524,6 +524,10 @@ def sb_log_run(cfg, hdr, row):
 
 
 def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--coo-backfill":
+        import coo_backfill
+        return coo_backfill.main(args[1:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--upload", action="store_true", help="write to Supabase (default: dry run, JSON files only)")
