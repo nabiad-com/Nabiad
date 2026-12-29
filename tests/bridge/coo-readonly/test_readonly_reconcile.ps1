@@ -68,4 +68,35 @@ Reject { Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes('<!DOC
 $net=Invoke-CooDayFingerprint -LocalPort $MockPort -CompanyName 'Synthetic Factory' -Day $day
 Check $net.IdSha256 $fp.IdSha256 'real localhost bounded day export'
 Reject { Invoke-CooDayFingerprint -LocalPort $MockPort -CompanyName 'Synthetic Factory' -Day $day } 'redirect denied'
+# Optional content evidence on synthetic documents.
+$rich='<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20260102</DATE><GUID>alpha-1</GUID><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><VOUCHERNUMBER>101</VOUCHERNUMBER><ALLLEDGERENTRIES.LIST><LEDGERNAME>Example Debtor</LEDGERNAME><AMOUNT>-100.00</AMOUNT></ALLLEDGERENTRIES.LIST><ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Example Item</STOCKITEMNAME><ACTUALQTY>2 nos</ACTUALQTY><BILLEDQTY>2 nos</BILLEDQTY><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>Example Revenue</LEDGERNAME><AMOUNT>100.00</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST></VOUCHER><VOUCHER VCHTYPE="Stock Journal" REMOTEID="beta_2"><DATE>20260102</DATE><INVENTORYENTRIESOUT.LIST><STOCKITEMNAME>Example Material</STOCKITEMNAME><ACTUALQTY>1 kg</ACTUALQTY></INVENTORYENTRIESOUT.LIST></VOUCHER></ENVELOPE>'
+function Evidence([string]$Xml) {
+    Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($Xml)) -Day $day -CompanyName 'Synthetic Factory' -IncludeContentEvidence
+}
+$ev=Evidence $rich
+Check $ev.IdSha256 $fp.IdSha256 'content mode preserves identity digest'
+Check $ev.ContentEvidence.TypeCount 2 'two types'
+Check $ev.ContentEvidence.LedgerRows 1 'direct ledger count'
+Check $ev.ContentEvidence.InventoryRows 2 'inventory count including manufacturing'
+Check $ev.ContentEvidence.AllocationRows 1 'nested accounting allocation count'
+Check $ev.ContentEvidence.NoEntryVouchers 0 'voucher entry coverage'
+Check (Evidence $rich).ContentEvidence.ContentSha256 $ev.ContentEvidence.ContentSha256 'repeatable selected content'
+$changed=Evidence ($rich.Replace('-100.00','-101.00'))
+Check $changed.IdSha256 $ev.IdSha256 'identity unaffected by amount change'
+Check ($changed.ContentEvidence.ContentSha256 -cne $ev.ContentEvidence.ContentSha256) $true 'amount change detected'
+Check ((Evidence ($rich.Replace('2 nos','3 nos'))).ContentEvidence.ContentSha256 -cne $ev.ContentEvidence.ContentSha256) $true 'quantity change detected'
+$x=[xml]$rich
+$first=$x.DocumentElement.FirstChild
+$null=$x.DocumentElement.RemoveChild($first)
+$null=$x.DocumentElement.AppendChild($first)
+Check (Evidence $x.OuterXml).ContentEvidence.ContentSha256 $ev.ContentEvidence.ContentSha256 'voucher order independent'
+Reject { Evidence ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','')) } 'missing ledger amount rejected'
+Reject { Evidence ($rich.Replace('<ACTUALQTY>1 kg</ACTUALQTY>','')) } 'missing quantity rejected'
+Reject { Evidence ($rich.Replace('VCHTYPE="Sales"','VCHTYPE="Purchase"')) } 'type mismatch rejected'
+Reject { Evidence ($rich.Replace('<AMOUNT>-100.00</AMOUNT>','<AMOUNT>-100.00</AMOUNT><AMOUNT>1</AMOUNT>')) } 'duplicate amount rejected'
+$unrequested=Get-CooVoucherFingerprint -Bytes ([Text.Encoding]::UTF8.GetBytes($sample)) -Day $day
+Check ($null -eq $unrequested.PSObject.Properties['ContentEvidence']) $true 'default output unchanged'
+$serialized=$ev | ConvertTo-Json -Depth 4 -Compress
+Check ($serialized -notmatch 'Example Debtor|Example Revenue|Example Item|alpha-1|100\.00|2 nos') $true 'no raw selected fields emitted'
+
 Write-Host 'All reconciliation checks passed. No real Tally or Supabase.'
