@@ -1,0 +1,182 @@
+"""Full GoTrue/PostgREST acceptance in an ephemeral hosted runner, never COO live.
+Only the test harness substitutes an exact loopback origin for the production guard.
+No service key enters the bridge; no real Tally or posting action is invoked.
+"""
+import concurrent.futures
+import json
+import os
+import pathlib
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from unittest.mock import patch
+
+CANDIDATE = pathlib.Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(CANDIDATE))
+import bridge
+import mock_tally
+from coo_boundary import isolated_open, require_coo_url
+
+api = os.environ["API_URL"]
+db = os.environ["DB_URL"]
+assert re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):54321", api)
+assert re.fullmatch(r"postgresql://postgres:[^@]+@(?:127\.0\.0\.1|localhost):54322/postgres", db)
+anon = os.environ["ANON_KEY"]
+admin = os.environ["SERVICE_ROLE_KEY"]
+assert anon != admin
+assert os.environ.get("GITHUB_ACTIONS") == "true", "hosted isolated fixture only"
+
+def sql(statement):
+    subprocess.run(["psql", db, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], check=True)
+
+def call(method, path, body=None, token=None, key=None, prefer=None):
+    assert path.startswith(("/auth/v1/", "/rest/v1/"))
+    headers = {"apikey": key or anon, "Authorization": "Bearer " + (token or anon),
+               "Content-Type": "application/json"}
+    if prefer: headers["Prefer"] = prefer
+    req = urllib.request.Request(api + path, data=None if body is None else json.dumps(body).encode(),
+                                 method=method, headers=headers)
+    try:
+        with isolated_open(req, timeout=40) as response:
+            data = response.read()
+            return response.status, json.loads(data) if data else None
+    except urllib.error.HTTPError as exc:
+        # Never print token, credential, response or raw financial payload.
+        return exc.code, None
+
+def success(res, label):
+    assert 200 <= res[0] < 300, f"{label}: HTTP {res[0]}"
+    return res[1]
+
+def denied(res, label):
+    assert res[0] in (401, 403), f"{label}: expected denial, got HTTP {res[0]}"
+    print("PASS", label, flush=True)
+
+def create_identity(name):
+    pwd = secrets.token_urlsafe(32) + "Aa1!"
+    email = name + "@example.test"
+    data = success(call("POST", "/auth/v1/admin/users", {"email":email,"password":pwd,"email_confirm":True},
+                        token=admin,key=admin), "create synthetic identity")
+    uid=data["id"]
+    assert re.fullmatch(r"[a-f0-9-]{36}", uid)
+    return uid,email,pwd
+
+def login(email,pwd):
+    data=success(call("POST","/auth/v1/token?grant_type=password",{"email":email,"password":pwd}),"password login")
+    return data["access_token"]
+
+def rows(token, path):
+    return success(call("GET", "/rest/v1/"+path, token=token), "select "+path.split("?")[0])
+
+def require_fixture_url(url):
+    u=urllib.parse.urlsplit(url)
+    assert (u.scheme,u.netloc)==tuple(urllib.parse.urlsplit(api)[:2])
+    assert not u.fragment and (u.path=="/auth/v1/token" or u.path.startswith("/rest/v1/"))
+    return url
+
+def run():
+    # Guard remains unchanged; demonstrate local URL refused outside test scope.
+    try: require_coo_url(api)
+    except ValueError: print("PASS unchanged production endpoint guard rejects fixture URL", flush=True)
+    else: raise AssertionError("production guard accepted fixture URL")
+    uid,email,password=create_identity("coo-ci-bridge")
+    other,other_email,other_password=create_identity("coo-ci-unregistered")
+    # Existing auth hook provisions a profile; synthetic admin fixture removes it
+    # to model the documented dedicated profile-less bridge account.
+    sql(f"DELETE FROM public.profiles WHERE id = '{uid}'; INSERT INTO public.tally_bridge_users(user_id) VALUES ('{uid}');")
+    token=login(email,password)
+    bad=login(other_email,other_password)
+    assert rows(token,"profiles?id=eq."+uid)==[], "registered identity must be profile-less"
+    sample={"company":"Co A","guid":"denied-test","vdate":"2026-11-02","amount":0,"entries":[]}
+    denied(call("POST","/rest/v1/tally_vouchers",sample), "anonymous mirror insert")
+    denied(call("POST","/rest/v1/tally_vouchers",sample,token=bad), "unregistered JWT mirror insert")
+    denied(call("POST","/rest/v1/tally_vouchers",sample,token="invalid.jwt.token"), "invalid JWT mirror insert")
+    denied(call("POST","/rest/v1/tally_bridge_users",{"user_id":other},token=bad), "self-registration")
+    sql("INSERT INTO public.accounts(code,holder) VALUES ('COO-CI-SYNTHETIC','Synthetic only');")
+    assert rows(token,"accounts?select=code&code=eq.COO-CI-SYNTHETIC")==[], "Bridge can read app accounts"
+    print("PASS bridge cannot read ordinary app accounts",flush=True)
+    # Check the original policies rather than silently assuming a company ACL.
+    wrong={"company":"Co B","guid":"scope-probe","vdate":"2026-11-02","amount":0,"entries":[]}
+    scope=call("POST","/rest/v1/tally_vouchers",wrong,token=token)
+    print("BASELINE company scope HTTP",scope[0],flush=True)
+    # Apply test-only prototype boundary inside this disposable stack.
+    if 200<=scope[0]<300:
+        print("FINDING baseline bridge registration permits another company",flush=True)
+    else:
+        assert scope[0] in (401,403)
+    sql("DELETE FROM public.tally_vouchers WHERE company='Co B' AND guid='scope-probe';")
+    proposal=pathlib.Path(__file__).with_name("scope-prototype.sql").read_text()
+    sql(proposal)
+    sql(f"INSERT INTO coo_bridge_fixture.company_access(user_id,company) VALUES ('{uid}','Co A'); NOTIFY pgrst, 'reload schema';")
+    denied(call("POST","/rest/v1/tally_vouchers",wrong,token=token), "prototype other-company mirror insert")
+    # Actual bridge runtime consumes synthetic Tally XML and syncs local PostgREST.
+    server, handler=mock_tally.start()
+    local_tally=f"http://127.0.0.1:{server.server_address[1]}"
+    assert server.server_address[1] != 9000
+    def guard_transport(req,timeout):
+        u=urllib.parse.urlsplit(req.full_url)
+        assert f"{u.scheme}://{u.netloc}" in (api,local_tally)
+        return isolated_open(req,timeout)
+    os.environ["TALLY_BRIDGE_EMAIL"]=email
+    os.environ["TALLY_BRIDGE_PASSWORD"]=password
+    try:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge,"require_coo_url",require_fixture_url), patch.object(bridge,"isolated_open",guard_transport):
+            p=pathlib.Path(tmp)
+            cfg={"tally_url":local_tally,"companies":["Co A"],"start_date":"2026-11-01",
+                 "supabase_url":api,"supabase_anon_key":anon,"pause_seconds":0,
+                 "stock_snapshot":True,"distribution_posting_enabled":False,
+                 "cashbank_posting_enabled":False,"party_ledger_create_enabled":False}
+            (p/"config.json").write_text(json.dumps(cfg))
+            args=["--config",str(p/"config.json"),"--out",tmp,"--state",str(p/"state.json"),
+                  "--upload","--company","Co A","--from","2026-11-01","--to","2026-11-14","--today","2026-12-02"]
+            def sync(): assert bridge.main(args)==0, "actual bridge sync failed"
+            def mirror(): return rows(token,"tally_vouchers?company=eq.Co%20A&select=guid,vdate,amount,entries,deleted,cancelled&order=guid")
+            sync()
+            baseline=mirror()
+            assert len(baseline)==3 and [r["guid"] for r in baseline]==["g-1","g-2","g-3"]
+            assert float(baseline[0]["amount"])==1500 and baseline[2]["cancelled"]
+            assert len(rows(token,"tally_ledgers?company=eq.Co%20A"))==3
+            assert len(rows(token,"tally_groups?company=eq.Co%20A"))==4
+            assert len(rows(token,"tally_stock?company=eq.Co%20A"))==1
+            print("PASS actual bridge XML -> GoTrue JWT -> PostgREST ledgers/groups/stock/vouchers",flush=True)
+            sync(); assert mirror()==baseline
+            print("PASS deterministic repeated sync, no duplicate GUIDs",flush=True)
+            handler.drop={"g-2"}; sync()
+            assert [r["guid"] for r in mirror() if r["deleted"]]==["g-2"]
+            handler.drop=set(); sync(); assert mirror()==baseline
+            print("PASS soft deletion and restoration on reread",flush=True)
+            handler.drop={"g-1","g-2","g-3"}; sync(); assert mirror()==baseline
+            handler.drop=set()
+            print("PASS mass disappearance guard",flush=True)
+            # Same-key concurrent requests with separate HTTP connections. No simultaneous
+            # writer on a real workstation; exercise the database unique key directly.
+            dup={"company":"Co A","guid":"race","vdate":"2026-11-14","amount":42,"entries":[]}
+            def upsert(_): return call("POST","/rest/v1/tally_vouchers?on_conflict=company,guid",[dup],token=token,prefer="resolution=merge-duplicates,return=minimal")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                codes=[res[0] for res in pool.map(upsert,range(16))]
+            assert all(200<=c<300 for c in codes),f"concurrent codes {codes}"
+            assert len(rows(token,"tally_vouchers?company=eq.Co%20A&guid=eq.race"))==1
+            print("PASS 16 concurrent same-key upserts, one database row",flush=True)
+            # RLS DELETE may return success with zero affected rows; verify row survives.
+            call("DELETE","/rest/v1/tally_vouchers?company=eq.Co%20A&guid=eq.race",token=token)
+            assert len(rows(token,"tally_vouchers?company=eq.Co%20A&guid=eq.race"))==1
+            print("PASS hard-delete ineffective",flush=True)
+            assert not rows(bad,"tally_vouchers?select=guid")
+            print("PASS unregistered identity cannot read mirror",flush=True)
+            runs=rows(token,"tally_sync_runs?company=eq.Co%20A")
+            assert len(runs)==5 and all(r["ok"] for r in runs)
+            assert all("<TALLYREQUEST>Export</TALLYREQUEST>" in req for req in handler.log)
+            print("PASS sync run audit and export-only requests",flush=True)
+    finally:
+        server.shutdown(); server.server_close()
+        os.environ.pop("TALLY_BRIDGE_EMAIL",None);os.environ.pop("TALLY_BRIDGE_PASSWORD",None)
+    sql(f"DELETE FROM public.tally_bridge_users WHERE user_id='{uid}';")
+    denied(call("POST","/rest/v1/tally_vouchers",sample,token=token), "revoked bridge registration rejects existing JWT")
+    print("PASS disposable sync acceptance; prototype not a production migration",flush=True)
+
+if __name__=="__main__": run()

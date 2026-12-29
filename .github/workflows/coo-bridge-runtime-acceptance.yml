@@ -1,0 +1,146 @@
+name: COO Bridge runtime acceptance (non-deploying)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/bridge-acceptance/**'
+      - '.github/workflows/coo-bridge-runtime-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: coo-bridge-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  disposable-sync:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-bridge-runtime-acceptance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d88ed3d8787cfbceef646ec9dca0f2db8069a2e6
+          path: candidate
+          persist-credentials: false
+      - name: Verify pinned owner branch and prepare evidence
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = d88ed3d8787cfbceef646ec9dca0f2db8069a2e6
+          mkdir -p "$RUNNER_TEMP/bridge-evidence"
+          git -C candidate rev-parse HEAD > "$RUNNER_TEMP/bridge-evidence/candidate-sha.txt"
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.84.2
+      - name: Start disposable local Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-bridge-stack"
+          cd "$RUNNER_TEMP/coo-bridge-stack"
+          supabase init
+          if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/bridge-stack.log" 2>&1; then
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/bridge-local.env"
+          chmod 600 "$RUNNER_TEMP/bridge-local.env"
+      - name: Prepare exact schema and synthetic users
+        working-directory: acceptance
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          [[ "${API_URL:-}" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          [[ "${DB_URL:-}" =~ ^postgresql://postgres:[^@]+@(127\.0\.0\.1|localhost):54322/postgres$ ]]
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          npm install --prefix "$RUNNER_TEMP/bridge-node" --no-audit --no-fund @supabase/supabase-js@2.49.4
+          export NODE_PATH="$RUNNER_TEMP/bridge-node/node_modules" REL_SEED="$RUNNER_TEMP/bridge-seed.json" REL_PROPOSAL="$RUNNER_TEMP/bridge-admin.sql"
+          python3 scripts/check-migrations.py
+          python3 tests/release/replay.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/replay.log"
+          sleep 5
+          node tests/release/seed.cjs 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/seed.log"
+          python3 tests/release/prepare.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/prepare.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$REL_PROPOSAL" -f database/coo_manufacturing_v1.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/proposals.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/release/safety.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/isolation.log"
+      - name: Real GoTrue JWT and PostgREST sync
+        working-directory: acceptance
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          # Do not store env file, JWTs, stack log, raw XML, service key or data exports.
+          sleep 5
+          python3 tests/bridge-acceptance/sync.py ../candidate/tools/tally-bridge 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/sync.log"
+      - name: Tear down local stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/coo-bridge-stack" ]; then
+            cd "$RUNNER_TEMP/coo-bridge-stack"; supabase stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/bridge-local.env" "$RUNNER_TEMP/bridge-stack.log" "$RUNNER_TEMP/bridge-seed.json" "$RUNNER_TEMP/bridge-admin.sql" "$RUNNER_TEMP/bridge-admin.sql.catalog.sql"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-bridge-disposable-sync-evidence
+          path: ${{ runner.temp }}/bridge-evidence/
+          retention-days: 14
+  windows-build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-bridge-runtime-acceptance'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NABIAD_BRIDGE_NO_NET: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d88ed3d8787cfbceef646ec9dca0f2db8069a2e6
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source and inspect release boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C candidate rev-parse HEAD) -ne 'd88ed3d8787cfbceef646ec9dca0f2db8069a2e6') { throw 'candidate SHA mismatch' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/bridge-package-evidence" -Force
+          git -C candidate rev-parse HEAD | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/candidate-sha.txt"
+          python acceptance/tests/bridge-acceptance/package_audit.py candidate/tools/tally-bridge | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/audit.log"
+          if ($LASTEXITCODE) { throw 'static packaging audit failed' }
+      - name: Install packaging tools
+        shell: pwsh
+        run: |
+          python -m pip install pyside6-essentials==6.8.3 pyinstaller==6.12.0
+          if ($LASTEXITCODE) { throw 'Dependency install failed' }
+      - name: Build Windows executable and installer (never launch or install)
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python packaging/make_icon.py
+          if ($LASTEXITCODE) { throw 'Icon build failed' }
+          python -m PyInstaller packaging/NabiadDataBridge.spec --noconfirm --distpath dist --workpath build
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          $exe = 'dist/NabiadDataBridge/NabiadDataBridge.exe'
+          if (!(Test-Path $exe)) { throw 'No exe created' }
+          pyi-archive_viewer -r -l $exe | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt"
+          if ($LASTEXITCODE -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_boundary')) { throw 'Boundary module missing from archive' }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw 'Compiler install failed' } }
+          $v = (Select-String -Path nabiad_bridge_app.pyw -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$v" packaging/NabiadDataBridge.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup build failed' }
+          $setup = Get-ChildItem installer-out -Filter '*.exe'
+          if (@($setup).Count -ne 1) { throw 'Missing installer' }
+          Get-Item $exe, $setup.FullName | ForEach-Object { "$($_.Name) $($_.Length) bytes $((Get-FileHash $_.FullName -Algorithm SHA256).Hash)" } | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/SHA256SUMS.txt"
+          Write-Host 'PASS executable and installer compiled; binary withheld until approved release'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-bridge-windows-build-evidence
+          path: ${{ runner.temp }}/bridge-package-evidence/
+          retention-days: 14
