@@ -3,7 +3,10 @@
 -- No data destruction: rollback refuses any registered bridge or new records.
 -- Supports both completed migration pair and a partial first-only migration.
 BEGIN;
-DO $$
+SET LOCAL lock_timeout='5s';
+SET LOCAL statement_timeout='60s';
+LOCK TABLE public.tally_bridge_users IN ACCESS EXCLUSIVE MODE;
+DO $
 DECLARE t text; n bigint; conf text;
 BEGIN
  IF to_regnamespace('coo_bridge_private') IS NULL OR to_regprocedure('public.coo_bridge_request_guard()') IS NULL
@@ -15,6 +18,7 @@ BEGIN
  THEN RAISE EXCEPTION 'Rollback refused: unexpected request guard'; END IF;
  FOREACH t IN ARRAY ARRAY['public.coo_voucher_type_map','public.coo_backfill_receipts','public.coo_inventory_vouchers','public.coo_backfill_exceptions','coo_bridge_private.company_access','coo_bridge_private.backfill_operators'] LOOP
   IF to_regclass(t) IS NOT NULL THEN
+   EXECUTE format('LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE',split_part(t,'.',1),split_part(t,'.',2));
    EXECUTE format('SELECT count(*) FROM %I.%I',split_part(t,'.',1),split_part(t,'.',2)) INTO n;
    IF n<>0 THEN RAISE EXCEPTION 'Rollback refused: release contains records'; END IF;
   END IF;
