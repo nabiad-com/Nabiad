@@ -10,6 +10,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def isolated_open(request, timeout):
     """Never forward credentials or Tally XML through proxy/redirect."""
+    require_activation()
     return build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout)
 
 

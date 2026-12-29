@@ -146,6 +146,12 @@ jobs:
           if (!(Test-Path $exe)) { throw 'No exe created' }
           pyi-archive_viewer -r -l $exe | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt"
           if ($LASTEXITCODE -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_boundary')) { throw 'Boundary module missing from archive' }
+          $archive = Get-Content "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Raw
+          if ($archive -notmatch '__future__') {
+            python -c "import zipfile; assert any(n.startswith('__future__.') for n in zipfile.ZipFile('dist/NabiadDataBridge/_internal/base_library.zip').namelist())"
+            if ($LASTEXITCODE) { throw 'Shiboken bootstrap dependency __future__ missing from package' }
+          }
+          Write-Host 'PASS Shiboken bootstrap dependency present in frozen distribution' 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw 'Compiler install failed' } }
           $v = (Select-String -Path nabiad_bridge_app.pyw -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
@@ -200,6 +206,7 @@ jobs:
             $f = Get-Item "$out/bridge_$name.png"
             if ($f.Length -lt 1000) { throw "Missing/empty screenshot: $name" }
           }
+          if (Test-Path "$dest/bridge_secret.json") { throw 'Credential file created' }
           if (Get-ScheduledTask -TaskName 'NabiadCOOBridgeNightly' -ErrorAction SilentlyContinue) { throw 'Scheduler task was created' }
           "PASS actual installer binary identity, four genuine screenshots, no nightly scheduled task" | Tee-Object -Append "$out/runtime.log"
       - uses: actions/upload-artifact@v4

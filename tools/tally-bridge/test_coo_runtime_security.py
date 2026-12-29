@@ -18,7 +18,19 @@ class Security(unittest.TestCase):
         with patch.object(ns.subprocess,"run") as run:
             self.assertEqual(ns.main([]),6)
             self.assertFalse(ns.install_schedule()[0]); self.assertFalse(ns.run_schedule_now()[0])
+            self.assertFalse(ns.remove_schedule())
             run.assert_not_called()
+    def test_offline_low_level_transport_and_credentials(self):
+        with patch.object(cb,"build_opener") as opener, patch.object(ns,"open",create=True) as file:
+            with self.assertRaises(cb.ActivationBlocked):
+                cb.isolated_open(None, 1)
+            with self.assertRaises(cb.ActivationBlocked):
+                ns.save_secret("synthetic@example.invalid", "synthetic")
+            with self.assertRaises(cb.ActivationBlocked):
+                ns.load_secret()
+            self.assertFalse(ns.have_secret())
+            opener.assert_not_called()
+            file.assert_not_called()
     def test_updater_denies_manual_network_install_and_rollback(self):
         with patch.object(updater.urllib.request,"urlopen") as net, patch.object(updater.subprocess,"Popen") as proc:
             for call in (lambda:updater.check("1.8.0"), lambda:updater.http_get("https://invalid.example"),

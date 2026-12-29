@@ -558,7 +558,13 @@ class Window(QMainWindow):
             row = QHBoxLayout(); row.setSpacing(K.SP["md"])
             self.b_install = button(t("b.install"), "primary", self.install)
             row.addWidget(self.b_install); row.addWidget(button(t("b.status"), "", lambda: self.sched_status(True)))
-            row.addWidget(button(t("b.run_now"), "", self.run_sched_now)); row.addWidget(button(t("b.remove_sched"), "danger", self.remove_sched))
+            self.b_run_sched = button(t("b.run_now"), "", self.run_sched_now)
+            self.b_remove_sched = button(t("b.remove_sched"), "danger", self.remove_sched)
+            row.addWidget(self.b_run_sched); row.addWidget(self.b_remove_sched)
+            for b in (self.b_install, self.b_run_sched, self.b_remove_sched):
+                b.setEnabled(CB.LIVE_ACTIVATION_APPROVED)
+            if not CB.LIVE_ACTIVATION_APPROVED:
+                self.al_sched.set("warn", "COO offline acceptance: scheduler changes locked")
             row.addStretch(); v.addLayout(row)
             self.sched_out = QPlainTextEdit(); self.sched_out.setObjectName("log"); self.sched_out.setReadOnly(True); self.sched_out.setMaximumHeight(220)
             v.addWidget(self.sched_out)
@@ -603,7 +609,7 @@ class Window(QMainWindow):
             self.s_lang = QComboBox(); self.s_lang.addItems(["English", "বাংলা"])
             self.s_tray = QCheckBox(t("set.tray")); self.s_tray.setChecked(self.ui.get("tray", True))
             self.s_notif = QCheckBox(t("set.toasts")); self.s_notif.setChecked(self.ui.get("notify", True))
-            self.s_startup = QCheckBox(t("set.startup")); self.s_startup.setChecked(self._startup_enabled())
+            self.s_startup = QCheckBox(t("set.startup")); self.s_startup.setChecked(self._startup_enabled()); self.s_startup.setEnabled(CB.LIVE_ACTIVATION_APPROVED)
             g.addWidget(QLabel(t("set.theme")), 0, 0); g.addWidget(self.s_theme, 0, 1)
             g.addWidget(QLabel(t("set.lang")), 1, 0); g.addWidget(self.s_lang, 1, 1)
             self.s_num = QComboBox(); self.s_num.addItems([t("set.numfmt.in"), t("set.numfmt.intl")])
@@ -746,7 +752,7 @@ class Window(QMainWindow):
             return False
 
     def set_startup(self, on):
-        if on and not CB.LIVE_ACTIVATION_APPROVED:
+        if not CB.LIVE_ACTIVATION_APPROVED:
             self.toast("COO offline acceptance: startup locked", "warn"); return
         if os.name != "nt":
             return
@@ -1087,6 +1093,8 @@ class Window(QMainWindow):
         self.run_bg(ns.run_schedule_now, cb)
 
     def remove_sched(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: scheduler locked", "warn"); return
         def cb(res, err):
             self._sched_prefix = "Schedule removed." if res else "Nothing to remove."; self.toast(t("t.sched_rm"), "info"); self.sched_status()
         self.run_bg(ns.remove_schedule, cb)
@@ -1528,6 +1536,8 @@ def main():
                     w.go(page); app.processEvents()
                     assert w.grab().save(f"{out}_{name}.png")
                 assert not w.b_up_check.isEnabled() and not w.s_autoupd.isEnabled()
+                assert not w.s_startup.isEnabled()
+                assert not any(b.isEnabled() for b in (w.b_install, w.b_run_sched, w.b_remove_sched))
                 app.exit(0)
             except Exception:
                 log_error(traceback.format_exc())

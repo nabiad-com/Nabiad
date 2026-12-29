@@ -24,7 +24,7 @@ class BoundaryTests(unittest.TestCase):
         req = Request(COO_SUPABASE)
         with self.assertRaises(HTTPError):
             NoRedirect().redirect_request(req, None, 302, "Found", {}, "https://other.invalid/")
-        with patch("coo_boundary.build_opener") as build:
+        with patch("coo_boundary.LIVE_ACTIVATION_APPROVED", True), patch("coo_boundary.build_opener") as build:
             isolated_open(req, 7)
             proxy, redirect = build.call_args.args
             self.assertEqual(proxy.proxies, {})

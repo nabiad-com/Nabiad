@@ -30,7 +30,5 @@ Name: "{autodesktop}\NABIAD COO DATA BRIDGE"; Filename: "{app}\NabiadDataBridge.
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 ; OFFLINE ACCEPTANCE: installer deliberately does not launch the app.
-[UninstallRun]
-; remove the nightly task so it does not point to a deleted program
-Filename: "schtasks.exe"; Parameters: "/Delete /TN NabiadCOOBridgeNightly /F"; Flags: runhidden; RunOnceId: "RemoveNightlyTask"
+; OFFLINE ACCEPTANCE: uninstall does not modify any scheduled task.
 ; config.json, bridge_state.json, logs and the encrypted login are left in place on purpose (delete the folder to remove them).

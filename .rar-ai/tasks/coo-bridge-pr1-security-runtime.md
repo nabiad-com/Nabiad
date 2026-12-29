@@ -14,3 +14,8 @@
 - Run 52542279729 at d908edc01b8a03c2d24db8905ccfa31fa4617b93: same disposable-sync PASS, installed --engine same native failure. No screenshot or packaged runtime pass claimed.
 - Corrective candidate: dispatch actual guarded engine/bridge routes before native Qt import, make owned console hidden with standard handles retained and UPX disabled, verify source GUI first and retain stdout/stderr on installed executable failure. Same fail-closed activation and no deployment. Rerun hosted acceptance required.
 - Private historical snapshot comparator prepared separately, no company data or fingerprints in this branch; actual workstation comparison pending local execution.
+
+
+## Root cause identified (2026-12-29)
+- Run 52550897097, b6e44323c5542cfd00a78d007d14a8cc25793498: source Qt GUI screenshots PASS, binary build PASS, installed bootstrap FAILED. Actual stderr: shiboken signature_bootstrap.py line 3 ModuleNotFoundError for __future__, before app entry point (PyInstaller PySide6 runtime hook). This explains prior 0xC0000409 exits.
+- Fix: explicitly collect missing standard-library dependency and supporting embedded-signature dependencies; assert archive coverage, then install and run exact binary. Also block low-level transport, credential storage/loading, scheduler removal and startup registry removal in the offline candidate, and no uninstall task modification. No live deployment or release.

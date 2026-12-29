@@ -154,12 +154,16 @@ def dpapi_decrypt(b64):
 
 
 def save_secret(email, password):
+    from coo_boundary import require_activation
+    require_activation()
     with open(SECRET, "w", encoding="utf-8") as f:
         json.dump({"email": email, "password_enc": dpapi_encrypt(password)}, f)
 
 
 def load_secret():
     """(email, password) or (None, None). Fails if the file belongs to another Windows user or PC."""
+    from coo_boundary import require_activation
+    require_activation()
     if not os.path.exists(SECRET):
         return None, None
     with open(SECRET, encoding="utf-8") as f:
@@ -168,7 +172,8 @@ def load_secret():
 
 
 def have_secret():
-    return os.path.exists(SECRET)
+    from coo_boundary import LIVE_ACTIVATION_APPROVED
+    return LIVE_ACTIVATION_APPROVED and os.path.exists(SECRET)
 
 
 # ---------------------------------------------------------------- config
@@ -397,6 +402,9 @@ def query_schedule():
 
 
 def remove_schedule():
+    from coo_boundary import LIVE_ACTIVATION_APPROVED
+    if not LIVE_ACTIVATION_APPROVED:
+        return False
     r = subprocess.run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], capture_output=True, text=True,
                        creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
     if r.returncode == 0:
