@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/tally-bridge/coo-readonly-probe.ps1'
       - 'tools/tally-bridge/coo-readonly-reconcile.ps1'
+      - 'tools/tally-bridge/coo-readonly-file-sample.ps1'
       - 'tests/bridge/coo-readonly/**'
       - '.github/workflows/coo-tally-readonly-probe.yml'
 permissions:
@@ -30,6 +31,7 @@ jobs:
             $port = [int](Get-Content $portFile)
             & tests/bridge/coo-readonly/test_readonly_probe.ps1 -Probe (Join-Path $PWD 'tools/tally-bridge/coo-readonly-probe.ps1') -MockPort $port
             & tests/bridge/coo-readonly/test_readonly_reconcile.ps1 -Reconcile (Join-Path $PWD 'tools/tally-bridge/coo-readonly-reconcile.ps1') -MockPort $port
+            & tests/bridge/coo-readonly/test_readonly_file_sample.ps1 -FileSample (Join-Path $PWD 'tools/tally-bridge/coo-readonly-file-sample.ps1') -V6Path (Join-Path $PWD 'tools/tally-bridge/coo-readonly-reconcile.ps1')
           } finally {
             Stop-Process -Id $mock.Id -ErrorAction SilentlyContinue
             Remove-Item $portFile -ErrorAction SilentlyContinue
