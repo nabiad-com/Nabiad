@@ -1,0 +1,107 @@
+name: COO Manufacturing isolated acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'database/coo_manufacturing_v1.sql'
+      - 'src/manufacturing.*'
+      - 'index.html'
+      - 'sw.js'
+      - 'scripts/build-pages.sh'
+      - 'tests/mfg/**'
+      - '.github/workflows/coo-manufacturing-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: coo-mfg-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  disposable:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/mfg-01-manufacturing-integration' || github.event.pull_request.head.ref == 'ai/coo-production-release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set local runner paths
+        run: |
+          echo "MFG_ARTIFACTS=$RUNNER_TEMP/mfg-evidence" >> "$GITHUB_ENV"
+          echo "MFG_BROWSER_ROOT=$RUNNER_TEMP/mfg-browser" >> "$GITHUB_ENV"
+      - name: Static and build checks
+        run: |
+          set -euo pipefail
+          mkdir -p "$MFG_ARTIFACTS" "$MFG_BROWSER_ROOT"
+          node tests/mfg/feature-flag.cjs | tee "$MFG_ARTIFACTS/feature-flag.log"
+          node --check src/manufacturing.js
+          node --check tests/mfg/acceptance.cjs
+          node --check tests/mfg/browser.cjs
+          bash -n scripts/build-pages.sh
+          bash scripts/build-pages.sh | tee "$MFG_ARTIFACTS/build.log"
+          cp -r src assets vendor "$MFG_BROWSER_ROOT/"
+          cp index.html manifest.json "$MFG_BROWSER_ROOT/"
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.84.2
+      - name: Start disposable loopback-only Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-mfg-stack"
+          cd "$RUNNER_TEMP/coo-mfg-stack"
+          supabase init
+          # Enable TOTP only in generated disposable config; never use a remote project.
+          python3 - <<'PYCONF'
+          from pathlib import Path
+          import re, tomllib
+          p = Path("supabase/config.toml")
+          s = p.read_text()
+          match = re.search(r"(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)", s)
+          if not match:
+              raise SystemExit("Generated local config lacks auth.mfa.totp section")
+          section = re.sub(r"(?m)^(enroll_enabled|verify_enabled)\s*=.*$", r"\1 = true", match.group())
+          s = s[:match.start()] + section + s[match.end():]
+          parsed = tomllib.loads(s)["auth"]["mfa"]["totp"]
+          assert parsed["enroll_enabled"] is True and parsed["verify_enabled"] is True
+          p.write_text(s)
+          print("Disposable TOTP enroll and verification enabled")
+          PYCONF
+          # No link, remote login, production keys or deployment commands.
+          if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/mfg-stack-start.log" 2>&1; then
+            echo 'Disposable Supabase start failed. Container statuses:'
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/mfg-local.env"
+          chmod 600 "$RUNNER_TEMP/mfg-local.env"
+      - name: Install isolated test dependencies
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/mfg-node" --no-audit --no-fund @supabase/supabase-js@2.49.4 playwright@1.51.1
+          "$RUNNER_TEMP/mfg-node/node_modules/.bin/playwright" install --with-deps chromium
+          command -v psql || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Apply proposal to disposable stack and test
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/mfg-local.env"; set +a
+          [[ "${API_URL:-}" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          [[ "${DB_URL:-}" =~ ^postgresql://postgres:[^@]+@(127\.0\.0\.1|localhost):54322/postgres$ ]]
+          [[ -n "${ANON_KEY:-}" && -n "${SERVICE_ROLE_KEY:-}" ]]
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/mfg/profiles-fixture.sql -f database/coo_manufacturing_v1.sql 2>&1 | tee "$MFG_ARTIFACTS/schema.log"
+          sleep 4
+          NODE_PATH="$RUNNER_TEMP/mfg-node/node_modules" node tests/mfg/acceptance.cjs 2>&1 | tee "$MFG_ARTIFACTS/acceptance.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/mfg/db-assertions.sql 2>&1 | tee "$MFG_ARTIFACTS/db-assertions.log"
+      - name: Destroy disposable stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/coo-mfg-stack" ]; then
+            cd "$RUNNER_TEMP/coo-mfg-stack"
+            supabase stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/mfg-local.env" "$RUNNER_TEMP/mfg-stack-start.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-mfg-isolated-evidence
+          path: ${{ runner.temp }}/mfg-evidence/
+          retention-days: 14
+          if-no-files-found: warn

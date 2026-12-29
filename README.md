@@ -21,6 +21,9 @@ Independent finance workspace for the COO team. Bangla / English · Desktop / Mo
 
 > **Handover status: restricted.** COO login and imported database are established. Admin workflow completion and independent Tally acceptance remain open. Automated posting is disabled. Do not treat this README as release approval.
 
+
+> Admin recovery candidate: see [.rar-ai/tasks/coo-admin-hardening.md](.rar-ai/tasks/coo-admin-hardening.md). The guarded RPC migration and offline regression checks are under review; runtime database acceptance and separate migration approval remain mandatory.
+
 ## 1. Environment and isolation
 
 | Component | COO environment |

@@ -1,0 +1,141 @@
+name: COO Release reconciliation (isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/release/**'
+      - 'database/coo_admin_rpc_hardening.sql'
+      - 'database/coo_manufacturing_v1.sql'
+      - '.github/workflows/coo-release-reconciliation.yml'
+permissions:
+  contents: read
+concurrency:
+  group: coo-release-reconciliation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  full-supabase:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source and migration manifest
+        run: |
+          python3 scripts/check-migrations.py
+          node --check src/app.js
+          node --check src/manufacturing.js
+          node tests/unit/coo-admin-hardening-test.js
+          node tests/mfg/feature-flag.cjs
+          bash scripts/build-pages.sh
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.84.2
+      - name: Start disposable Supabase and enable TOTP
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-rel-stack" "$RUNNER_TEMP/rel-evidence"
+          echo "REL_ARTIFACTS=$RUNNER_TEMP/rel-evidence" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/coo-rel-stack"
+          supabase init
+          python3 - <<'PY'
+          import pathlib,re,tomllib
+          p=pathlib.Path('supabase/config.toml')
+          s=p.read_text()
+          m=re.search(r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)',s)
+          assert m
+          t=re.sub(r'(?m)^(enroll_enabled|verify_enabled)\s*=.*$',r'\1 = true',m.group())
+          s=s[:m.start()]+t+s[m.end():]
+          assert all(tomllib.loads(s)['auth']['mfa']['totp'][k] for k in ['enroll_enabled','verify_enabled'])
+          p.write_text(s)
+          PY
+          if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/rel-stack.log" 2>&1; then
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/rel-local.env"
+          chmod 600 "$RUNNER_TEMP/rel-local.env"
+      - name: Install isolated runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rel-node" --no-audit --no-fund @supabase/supabase-js@2.49.4 playwright@1.51.1
+          "$RUNNER_TEMP/rel-node/node_modules/.bin/playwright" install --with-deps chromium
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Replay full schema and apply both proposals
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/rel-local.env"; set +a
+          [[ "${API_URL:-}" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          [[ "${DB_URL:-}" =~ ^postgresql://postgres:[^@]+@(127\.0\.0\.1|localhost):54322/postgres$ ]]
+          export NODE_PATH="$RUNNER_TEMP/rel-node/node_modules"
+          export REL_SEED="$RUNNER_TEMP/rel-seed.json" REL_PROPOSAL="$RUNNER_TEMP/rel-admin.sql"
+          python3 tests/release/replay.py 2>&1 | tee "$REL_ARTIFACTS/replay.log"
+          sleep 5
+          node tests/release/seed.cjs 2>&1 | tee "$REL_ARTIFACTS/seed.log"
+          python3 tests/release/prepare.py 2>&1 | tee "$REL_ARTIFACTS/prepare.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$REL_PROPOSAL.catalog.sql" > "$REL_ARTIFACTS/catalog-before.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$REL_PROPOSAL" -f database/coo_manufacturing_v1.sql 2>&1 | tee "$REL_ARTIFACTS/proposals.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/release/safety.sql -f "$REL_PROPOSAL.catalog.sql" > "$REL_ARTIFACTS/catalog-after.log"
+          sleep 5
+      - name: Real Auth, MFA, PostgREST, RLS, concurrency and browser
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/rel-local.env"; set +a
+          export NODE_PATH="$RUNNER_TEMP/rel-node/node_modules" REL_SEED="$RUNNER_TEMP/rel-seed.json"
+          node tests/release/acceptance.cjs 2>&1 | tee "$REL_ARTIFACTS/acceptance.log"
+      - name: Cleanup
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/coo-rel-stack" ]; then
+            cd "$RUNNER_TEMP/coo-rel-stack"; supabase stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/rel-local.env" "$RUNNER_TEMP/rel-seed.json" "$RUNNER_TEMP/rel-admin.sql" "$RUNNER_TEMP/rel-admin.sql.catalog.sql" "$RUNNER_TEMP/rel-stack.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-reconciliation-real-stack
+          path: ${{ runner.temp }}/rel-evidence/
+          retention-days: 14
+  legacy-db:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Isolated PostgreSQL regression
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rel-db"
+          docker run -d --name coo-rel-pg --network none -e POSTGRES_HOST_AUTH_METHOD=trust -v "$GITHUB_WORKSPACE:/repo:ro" postgres:16-bookworm
+          trap 'docker rm -fv coo-rel-pg >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 60); do docker exec coo-rel-pg pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
+          docker exec coo-rel-pg pg_isready -h 127.0.0.1 -U postgres
+          docker exec -e PGHOST=127.0.0.1 -e PGUSER=postgres coo-rel-pg bash /repo/tests/db/run.sh 2>&1 | tee "$RUNNER_TEMP/rel-db/regression-db.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-reconciliation-legacy-db
+          path: ${{ runner.temp }}/rel-db/
+  legacy-browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'ai/coo-release-reconciliation' || github.event.pull_request.head.ref == 'ai/coo-production-release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install browser test tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rel-node" --no-audit --no-fund playwright@1.51.1
+          "$RUNNER_TEMP/rel-node/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Existing unit and browser regression suites
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/rel-node/node_modules" REL_ARTIFACTS="$RUNNER_TEMP/rel-legacy"
+          bash tests/release/regression.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-reconciliation-legacy-browser
+          path: ${{ runner.temp }}/rel-legacy/
