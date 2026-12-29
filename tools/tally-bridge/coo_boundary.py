@@ -15,6 +15,24 @@ def isolated_open(request, timeout):
 
 COO_SUPABASE = "https://qllipgerovlypjokfvpx.supabase.co"
 
+# This acceptance candidate deliberately cannot contact either live system.
+# A separately reviewed owner-approved activation release must implement and
+# verify the copied workstation/data-directory identity before changing this.
+LIVE_ACTIVATION_APPROVED = False
+UPDATER_APPROVED = False
+
+class ActivationBlocked(RuntimeError):
+    pass
+
+def require_activation():
+    if not LIVE_ACTIVATION_APPROVED:
+        raise ActivationBlocked("COO offline acceptance: live Tally, Supabase and scheduling are locked pending final approval")
+
+def require_updater():
+    if not UPDATER_APPROVED:
+        raise ActivationBlocked("COO updater locked: use only an owner-approved independent release channel")
+
+
 
 def require_coo_url(url):
     """Accept only the COO HTTPS origin, including API paths."""

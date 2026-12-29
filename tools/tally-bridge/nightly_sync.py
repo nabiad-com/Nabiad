@@ -206,6 +206,11 @@ def tally_port(url):
 
 
 def port_open(url, timeout=3):
+    from coo_boundary import require_activation, ActivationBlocked
+    try:
+        require_activation()
+    except ActivationBlocked:
+        return False
     import socket
     host, port = tally_port(url)
     try:
@@ -340,6 +345,11 @@ def schedule_needs_refresh():
 
 def install_schedule(start="00:30", until="06:00"):
     """Daily task for the current Windows user. Tries a full XML task (wake PC, run late if it was off), else plain."""
+    from coo_boundary import require_activation, ActivationBlocked
+    try:
+        require_activation()
+    except ActivationBlocked as exc:
+        return False, str(exc)
     bat = write_run_bat(until)  # kept for running by hand
     pyw = sys.executable
     if pyw.lower().endswith("python.exe"):
@@ -398,6 +408,11 @@ def remove_schedule():
 
 
 def run_schedule_now():
+    from coo_boundary import require_activation, ActivationBlocked
+    try:
+        require_activation()
+    except ActivationBlocked as exc:
+        return False, str(exc)
     r = subprocess.run(["schtasks", "/Run", "/TN", TASK_NAME], capture_output=True, text=True,
                        creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
     return r.returncode == 0, (r.stderr or r.stdout).strip()[:200]
@@ -595,6 +610,12 @@ def main(argv=None):
     ap.add_argument("--retry-wait", type=int, default=300, help="seconds to wait when Tally is not answering")
     ap.add_argument("--dry-run", action="store_true", help="read from Tally, upload nothing")
     a = ap.parse_args(argv)
+    from coo_boundary import require_activation, ActivationBlocked
+    try:
+        require_activation()
+    except ActivationBlocked as exc:
+        print(f"STOP: {exc}", flush=True)
+        return 6
 
     if not acquire_lock():
         log("Another sync is already running (manual, scheduled or from the app). This run does nothing.")
