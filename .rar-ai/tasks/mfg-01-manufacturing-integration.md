@@ -21,3 +21,6 @@ Status: implementation and disposable acceptance in progress; **not release-appr
 - Release gate: complete CI evidence, security review, actual COO schema compatibility
   inspection, PR #4 reconciliation, final owner approval; migration and feature flag
   activation require separate explicit authorization. Never touch original NABIAD/Tally.
+
+## Production release preparation
+Owner approved manufacturing activation. The release build enables the module only on Cloudflare main with the COO configuration; non-production builds remain disabled and `COO_MANUFACTURING_ENABLED=false` is the explicit kill switch. Apply the approved SQL before the release merges. This note is not evidence of production deployment.

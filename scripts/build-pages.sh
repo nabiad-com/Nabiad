@@ -29,8 +29,10 @@ const cfg = context.window.NABIAD_CONFIG;
 if (!cfg || cfg.ALLOW_DEMO !== false || cfg.SUPABASE_URL || cfg.SUPABASE_ANON_KEY) throw new Error('Unexpected COO configuration baseline');
 cfg.SUPABASE_URL = 'https://qllipgerovlypjokfvpx.supabase.co';
 cfg.SUPABASE_ANON_KEY = key;
-// Explicit feature release switch; defaults off even if a future merge occurs.
-cfg.MANUFACTURING_ENABLED = process.env.COO_MANUFACTURING_ENABLED === 'true';
+// Owner-approved COO production release; the explicit false value is a kill switch.
+// All non-production builds remain off. SQL must be applied before merging this release.
+const productionCoo = process.env.CF_PAGES === '1' && process.env.CF_PAGES_BRANCH === 'main';
+cfg.MANUFACTURING_ENABLED = productionCoo && process.env.COO_MANUFACTURING_ENABLED !== 'false';
 fs.writeFileSync(file, 'window.NABIAD_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';\n');
 NODE
   echo "COO Supabase public configuration generated"
