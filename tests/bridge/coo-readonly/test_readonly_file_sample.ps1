@@ -59,8 +59,17 @@ try {
     Reject { Read-CooBoundedFileText -Path ($local+':data') -Root $env:RUNNER_TEMP } 'ADS denied'
     # Exercise the real standalone local-only command, including hash validation,
     # provenance prompt and expected values. No mock Tally or HTTP call is needed.
-    $out=@('EXPORT' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File $FileSample -XmlPath $local -InstallRoot (Join-Path $env:RUNNER_TEMP 'Tally') -Company $companyName -Date '2026-01-02' -V6Script $V6Path -ApiCount 2 -ApiIdSha256 $api.IdSha256 -ApiContentSha256 $api.ContentEvidence.ContentSha256 -HistoricalCount 1 -HistoricalIdSha256 $baseline 2>&1)
-    Check $LASTEXITCODE 0 'standalone command exits success'
+    # Checkout can translate CRLF; use exact vetted blob bytes for the executable
+    # hash-check path, as delivered to the owner. No normalization or weaker check.
+    $v6Exact=Join-Path $env:RUNNER_TEMP ('coo-v6-'+[guid]::NewGuid()+'.ps1')
+    python -c "import subprocess,sys,pathlib; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','HEAD:tools/tally-bridge/coo-readonly-reconcile.ps1']))" $v6Exact
+    if ($LASTEXITCODE -ne 0) { throw 'Exact v6 fixture materialization failed' }
+    Check (Get-FileHash -LiteralPath $v6Exact -Algorithm SHA256).Hash '9AD7B0E410234CC367BF709CB0BFC8041DC60C6C73DE564A6EFCA340FA1485E3' 'exact v6 fixture bytes'
+    $out=@('EXPORT' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File $FileSample -XmlPath $local -InstallRoot (Join-Path $env:RUNNER_TEMP 'Tally') -Company $companyName -Date '2026-01-02' -V6Script $v6Exact -ApiCount 2 -ApiIdSha256 $api.IdSha256 -ApiContentSha256 $api.ContentEvidence.ContentSha256 -HistoricalCount 1 -HistoricalIdSha256 $baseline 2>&1)
+    $exitCode=$LASTEXITCODE
+    if ($exitCode -ne 0) { Write-Host ('Synthetic standalone output: ' + ($out -join [char]10)) }
+    Remove-Item -LiteralPath $v6Exact -ErrorAction SilentlyContinue
+    Check $exitCode 0 'standalone command exits success'
     Check (($out -join "`n") -match 'API_ID_MATCH=True API_CONTENT_MATCH=True HISTORICAL_ID_MATCH=BASELINE_SUBSET_PLUS_ONE') $true 'standalone all comparisons'
     Check (($out -join "`n") -match 'Example A|Example B|alpha-1|beta-2|other-day') $false 'no raw contents emitted'
     # Verify file cap without writing any accounting data.
