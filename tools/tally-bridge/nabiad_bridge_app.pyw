@@ -22,7 +22,7 @@ if __name__ == "__main__" and "--coo-offline-smoke" in sys.argv:
         print("COO offline smoke: loading Qt", file=sys.stderr, flush=True)
 
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPixmap, QBrush, QShortcut
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPixmap, QBrush, QShortcut, QRawFont, QFontDatabase
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                                QScrollArea, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -1527,9 +1527,16 @@ def main():
         # Real packaged window, no fake data/toasts, no config/login/scheduler mutation.
         out = sys.argv[sys.argv.index("--coo-offline-smoke") + 1]
         w.ui["tour_done"] = True
-        w.resize(1280, 800)
+        w.resize(1600, 1000)
         def offline_snap():
             try:
+                if os.name == "nt":
+                    assert app.platformName() == "windows", "Native Windows platform required for readable evidence"
+                    families = QFontDatabase.families()
+                    font = QRawFont.fromFont(QFont("Segoe UI", 12))
+                    assert families and font.isValid() and all(font.supportsCharacter(ord(c)) for c in "ABCxyz012"), "Windows font rendering unavailable"
+                    if sys.stderr is not None:
+                        print(f"PASS native Windows font renderer: {font.familyName()}", file=sys.stderr, flush=True)
                 assert not CB.LIVE_ACTIVATION_APPROVED and not CB.UPDATER_APPROVED
                 assert not w.posting_timer.isActive()
                 for page, name in ((0, "overview"), (2, "connections"), (4, "scheduler"), (7, "settings")):

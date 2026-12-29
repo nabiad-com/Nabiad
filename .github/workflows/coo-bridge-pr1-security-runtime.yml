@@ -123,7 +123,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = "$env:RUNNER_TEMP/bridge-package-evidence"
-          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_PLATFORM = 'windows'
           $env:PYTHONFAULTHANDLER = '1'
           Copy-Item config.example.json config.json
           try {
@@ -177,7 +177,7 @@ jobs:
           $buildHash = (Get-FileHash 'dist/NabiadDataBridge/NabiadDataBridge.exe' -Algorithm SHA256).Hash
           if ($installedHash -ne $buildHash) { throw 'Installed binary differs' }
           Copy-Item config.example.json (Join-Path $dest 'config.json')
-          $env:QT_QPA_PLATFORM = 'offscreen'
+          $env:QT_QPA_PLATFORM = 'windows'
           $env:PYTHONFAULTHANDLER = '1'
           function Invoke-Isolated([string[]]$Arguments, [int]$Expected) {
             $label = $Arguments[0].TrimStart('-')
