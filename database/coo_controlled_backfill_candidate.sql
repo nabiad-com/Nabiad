@@ -30,7 +30,7 @@ CREATE TABLE public.coo_voucher_type_map (
 );
 CREATE TABLE public.coo_backfill_receipts (
  company text NOT NULL,
- guid text NOT NULL CHECK(guid ~ '^[a-z0-9][a-z0-9._:-]{0,299}$'),
+ guid text NOT NULL CHECK(length(guid) BETWEEN 1 AND 300 AND guid ~ '^[a-z0-9][a-z0-9._:-]*$'),
  vdate date NOT NULL,
  source_type text NOT NULL,
  source_hash text NOT NULL CHECK(source_hash ~ '^[0-9a-f]{64}$'),
@@ -165,7 +165,7 @@ BEGIN
     OR r-ARRAY['guid','vdate','vtype','vno','narration','alter_id','cancelled','entries','inventory','issues','counter_company'] <> '{}'::jsonb
     THEN RAISE EXCEPTION 'Invalid source row shape' USING ERRCODE='22023'; END IF;
   guid_v=r->>'guid';type_v=r->>'vtype';
-  IF jsonb_typeof(r->'guid')<>'string' OR guid_v !~ '^[a-z0-9][a-z0-9._:-]{0,299}$' OR guid_v=ANY(ids)
+  IF jsonb_typeof(r->'guid')<>'string' OR length(guid_v) NOT BETWEEN 1 AND 300 OR guid_v !~ '^[a-z0-9][a-z0-9._:-]*$' OR guid_v=ANY(ids)
   OR jsonb_typeof(r->'vtype')<>'string' OR type_v<>btrim(type_v) OR length(type_v) NOT BETWEEN 1 AND 300
   OR jsonb_typeof(r->'vdate')<>'string' OR (r->>'vdate') !~ '^\d{4}-\d{2}-\d{2}$'
   OR jsonb_typeof(r->'cancelled')<>'boolean'
