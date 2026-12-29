@@ -307,9 +307,9 @@ class T(unittest.TestCase):
             self.assertEqual(sorted(k[1] for k in vs), ["g-1", "g-2", "g-3"])
             self.assertFalse(any(r["deleted"] for r in vs.values()))
             self.assertEqual(len(FakeSupabase.tables["tally_ledgers"]), 3)
-            h.drop = {"g-2"}                                   # voucher deleted in Tally
+            h.drop = {"g-2"}                                   # entire source day missing: fail closed
             self.assertEqual(self._upload(url, tally, out, {}, rng + ["--skip-ledgers"]), 0)
-            self.assertTrue(vs[("Co A", "g-2")]["deleted"])
+            self.assertFalse(vs[("Co A", "g-2")]["deleted"])
             self.assertFalse(vs[("Co A", "g-1")]["deleted"])
             h.drop = set()                                     # it comes back (or was restored)
             self.assertEqual(self._upload(url, tally, out, {}, rng + ["--skip-ledgers"]), 0)

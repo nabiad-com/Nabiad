@@ -12,6 +12,7 @@ Credentials come from the environment (TALLY_BRIDGE_EMAIL / TALLY_BRIDGE_PASSWOR
 """
 import argparse, datetime as dt, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
+from coo_boundary import require_coo_url, require_local_tally, isolated_open, require_activation, ActivationBlocked
 
 VERSION = "0.4.5"
 STOCK_DEFAULT = True  # month-end closing stock is read for every company unless "stock_snapshot" in the config says otherwise
@@ -47,19 +48,29 @@ def request_xml(report, company, extra=None):
 
 
 def tally_post(url, xml, timeout=120):
+    require_activation()
+    require_local_tally(url)
+    # Mirror candidate has no Tally import path, even if a posting caller is invoked.
+    root = parse_root(xml)
+    requests = [e for e in root.iter() if local(e.tag) == "TALLYREQUEST"]
+    if len(requests) != 1 or (requests[0].text or "").strip() != "Export":
+        raise ActivationBlocked("COO mirror accepts standard Tally exports only")
     req = urllib.request.Request(url, data=xml.encode("utf-8"), method="POST",
                                  headers={"Content-Type": "text/xml; charset=utf-8"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return decode(r.read())
+        with isolated_open(req, timeout=timeout) as r:
+            raw = r.read(64 * 1024 * 1024 + 1)
+            if not raw or len(raw) > 64 * 1024 * 1024:
+                raise DataMismatch("Tally response empty or exceeds bounded limit")
+            return decode(raw)
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as e:
         raise TallyDown(f"Tally did not answer: {e}") from e
 
 
 def decode(raw):
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:100]:
-        return raw.decode("utf-16", errors="replace")
-    return raw.decode("utf-8-sig", errors="replace")
+        return raw.decode("utf-16", errors="strict")
+    return raw.decode("utf-8-sig", errors="strict")
 
 
 _BAD_REF = re.compile(r"&#(?:x[0-9a-fA-F]+|\d+);")
@@ -80,6 +91,8 @@ def local(tag):
 
 
 def parse_root(text):
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.I):
+        raise DataMismatch("DTD/entity declarations are refused")
     return ET.fromstring(clean_xml(text).encode("utf-8"))
 
 
@@ -258,7 +271,18 @@ def fetch_day(cfg, company, day, log, raw_dir=None):
     text = tally_post(cfg["tally_url"], request_xml("Day Book", company, {"SVCURRENTDATE": label, "SVFROMDATE": label, "SVTODATE": label}))
     if raw_dir:
         save_raw(raw_dir, company, f"daybook_{ymd(day)}", text)
+    root = parse_root(text)
+    if local(root.tag) != "ENVELOPE" or any(local(e.tag) == "LINEERROR" or
+          (local(e.tag) == "STATUS" and (e.text or "").strip() == "0") for e in root.iter()):
+        raise DataMismatch("Tally export error or unexpected root; no voucher changes")
+    company_fields = [e for e in root.iter() if local(e.tag) == "SVCURRENTCOMPANY"]
+    if any((e.text or "").strip() != company for e in company_fields):
+        raise DataMismatch("Tally response company metadata mismatch")
     got = parse_vouchers(text, company, cfg.get("intercompany_ledgers"))
+    if len(got) != sum(local(e.tag) == "VOUCHER" for e in root.iter()):
+        raise DataMismatch("Voucher missing required identity/date; no voucher changes")
+    if len({v["guid"] for v in got}) != len(got):
+        raise DataMismatch("Duplicate voucher identity in daily export; no voucher changes")
     wrong = sorted({v["vdate"] for v in got if v["vdate"] != str(day)})
     if wrong:
         raise DataMismatch(f"asked for {day} but Tally returned {wrong}. Nothing more is written or uploaded.")
@@ -376,12 +400,14 @@ _RELOGIN = {"cfg": None}  # set in main(): lets a Supabase call renew an expired
 
 
 def http_json(method, url, headers, payload=None, _retry=True):
+    require_activation()
+    require_coo_url(url)
     if _RELOGIN.get("auth") and "Authorization" in headers and headers.get("Authorization") == _RELOGIN.get("orig_auth"):
         headers = {**headers, **_RELOGIN["auth"]}  # newest token after a renewal
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **headers})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with isolated_open(req, timeout=60) as r:
             body = r.read()
             return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
@@ -435,7 +461,7 @@ def missing_guids(db_rows, fetched):
     return sorted({r["guid"] for r in db_rows} - set(fetched))
 
 
-def sb_mark_deleted(cfg, hdr, company, days, fetched_guids):
+def sb_mark_deleted(cfg, hdr, company, days, fetched_guids, fetched_dates):
     """Soft-delete: vouchers removed in Tally stay in the database, flagged deleted=true (never hard-deleted)."""
     dayset = {str(d) for d in days}
     q = {"company": "eq." + company, "vdate": ["gte." + str(min(days)), "lte." + str(max(days))],
@@ -448,6 +474,13 @@ def sb_mark_deleted(cfg, hdr, company, days, fetched_guids):
         if len(page) < 1000:
             break
         off += 1000
+    # Empty entire source day may mean wrong/unloaded company or failed report.
+    # Keep all of that day's historical rows; a human must reconcile removals.
+    positive_dates = set(fetched_dates)
+    uncertain = [r for r in rows if r["vdate"] not in positive_dates]
+    if uncertain:
+        print(f"warning: {company}: {len(uncertain)} historical rows on empty source days retained for reconciliation", flush=True)
+    rows = [r for r in rows if r["vdate"] in positive_dates]
     gone = missing_guids(rows, fetched_guids)
     # Safety: a company that is not loaded in Tally (or an odd answer) looks like "everything vanished".
     # Never flag a large share as deleted automatically; leave it for a manual --resync after a look.
@@ -491,6 +524,10 @@ def sb_log_run(cfg, hdr, row):
 
 
 def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--coo-backfill":
+        import coo_backfill
+        return coo_backfill.main(args[1:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", required=True)
     ap.add_argument("--upload", action="store_true", help="write to Supabase (default: dry run, JSON files only)")
@@ -508,6 +545,11 @@ def main(argv=None):
     ap.add_argument("--skip-ledgers", action="store_true", help="do not fetch the (large) ledger list")
     ap.add_argument("--save-raw", action="store_true", help="keep raw Tally XML (to check the real format)")
     a = ap.parse_args(argv)
+    try:
+        require_activation()
+    except ActivationBlocked as exc:
+        print(f"STOP: {exc}", flush=True)
+        return 6
     with open(a.config, encoding="utf-8") as f:
         cfg = json.load(f)
     if a.window_days is not None:
@@ -528,7 +570,9 @@ def main(argv=None):
         names = [a.company]
     log = lambda m: print(time.strftime("%H:%M:%S"), m, flush=True)
     _RELOGIN["cfg"] = cfg
-    USE_SELECTED_COMPANY.update(cfg.get("use_selected_company", []))
+    USE_SELECTED_COMPANY.clear()
+    if cfg.get("use_selected_company"):
+        raise DataMismatch("Selected-company fallback is disabled: explicit company is required")
     hdr = sb_login(cfg) if a.upload else None
     today = dt.date.fromisoformat(a.today) if a.today else dt.date.today()
     raw_dir = os.path.join(a.out, "raw") if a.save_raw else None
@@ -597,7 +641,7 @@ def main(argv=None):
                         for v in rows:
                             v["synced_at"] = now
                         sb_upsert(cfg, hdr, "tally_vouchers", rows, "company,guid")
-                        n_del += sb_mark_deleted(cfg, hdr, company, batch, got.keys())
+                        n_del += sb_mark_deleted(cfg, hdr, company, batch, got.keys(), {v["vdate"] for v in rows})
                         if not explicit and si == len(segments) - 1 and len(segments) > 1:
                             st["deep_cursor"] = str(batch[-1] + dt.timedelta(days=1)) if batch[-1] != seg[-1] else str(next_cursor)
                         save_state(a.state, state)

@@ -1,8 +1,28 @@
 """Desktop control center for Tally mirroring and opt-in Distribution posting."""
 import csv, datetime as dt, json, os, re, shutil, subprocess, sys, time, traceback
 
+# The engine/one-company modes must not import native Qt at all. They are also
+# used by Task Scheduler where a desktop session is not guaranteed. Dispatch
+# to the real guarded runtime before loading any GUI dependencies.
+if __name__ == "__main__" and "--engine" in sys.argv:
+    import nightly_sync
+    sys.argv.remove("--engine")
+    sys.exit(nightly_sync.main())
+if __name__ == "__main__" and "--bridge" in sys.argv:
+    import bridge
+    sys.argv.remove("--bridge")
+    sys.exit(bridge.main(sys.argv[1:]))
+
+# Opt-in diagnostics restricted to the disposable screenshots command; never
+# read credentials or data. A native Qt abort is reported as an actual failure.
+if __name__ == "__main__" and "--coo-offline-smoke" in sys.argv:
+    import faulthandler
+    if sys.stderr is not None:
+        faulthandler.enable()
+        print("COO offline smoke: loading Qt", file=sys.stderr, flush=True)
+
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPixmap, QBrush, QShortcut
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter, QPixmap, QBrush, QShortcut, QRawFont, QFontDatabase
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                                QScrollArea, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -16,6 +36,7 @@ import overview_ui as OV  # noqa: E402
 import ui_kit as K  # noqa: E402
 import updater as U  # noqa: E402
 from ui_kit import t  # noqa: E402
+import coo_boundary as CB  # noqa: E402
 
 APP_VERSION = "1.8.0"
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -201,7 +222,7 @@ class Window(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"NABIAD DATA BRIDGE {APP_VERSION}")
+        self.setWindowTitle(f"NABIAD COO DATA BRIDGE {APP_VERSION} — OFFLINE ACCEPTANCE")
         self.setWindowIcon(QIcon(logo_pixmap(128)))
         self.setMinimumSize(1000, 660)
         self.ui = self._load_ui()
@@ -227,18 +248,21 @@ class Window(QMainWindow):
         self._load_config()
         self._tray()
         self._shortcuts()
-        QTimer.singleShot(300, self.refresh_all)
-        QTimer.singleShot(900, self.maybe_tour)
-        QTimer.singleShot(6000, self.auto_check_updates)
+        if "--coo-offline-smoke" not in sys.argv:
+            QTimer.singleShot(300, self.refresh_all)
+            QTimer.singleShot(900, self.maybe_tour)
+            QTimer.singleShot(6000, self.auto_check_updates)
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh_light); self.apply_refresh_interval()
         self.live = QTimer(self); self.live.timeout.connect(self.ov_tick); self.live.start(3000)
         self.posting_log.connect(self.log)
         self.posting_timer = QTimer(self)
         self.posting_timer.timeout.connect(self.poll_distribution_posting)
-        if "--shot" not in sys.argv:
+        if CB.LIVE_ACTIVATION_APPROVED and "--shot" not in sys.argv:
             self.posting_timer.start(POSTING_POLL_MS)
 
     def poll_distribution_posting(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            return
         if self.posting_task is not None or self._up_prog or self.quit_after_posting:
             return
         task = Task(self.posting_poller.poll, self.posting_log.emit,
@@ -288,7 +312,7 @@ class Window(QMainWindow):
         except Exception:
             self.cfg = {}; self.cfg_error = True
         self.al_cfg.set("warn", t("al.config_missing") if self.cfg_error else "")
-        self.f_tally.setText(self.cfg.get("tally_url", "http://localhost:9000"))
+        self.f_tally.setText(self.cfg.get("tally_url", "http://127.0.0.1:9000"))
         self.f_sburl.setText(self.cfg.get("supabase_url", ""))
         self.f_sbkey.setText(self.cfg.get("supabase_anon_key", ""))
         try:
@@ -534,7 +558,13 @@ class Window(QMainWindow):
             row = QHBoxLayout(); row.setSpacing(K.SP["md"])
             self.b_install = button(t("b.install"), "primary", self.install)
             row.addWidget(self.b_install); row.addWidget(button(t("b.status"), "", lambda: self.sched_status(True)))
-            row.addWidget(button(t("b.run_now"), "", self.run_sched_now)); row.addWidget(button(t("b.remove_sched"), "danger", self.remove_sched))
+            self.b_run_sched = button(t("b.run_now"), "", self.run_sched_now)
+            self.b_remove_sched = button(t("b.remove_sched"), "danger", self.remove_sched)
+            row.addWidget(self.b_run_sched); row.addWidget(self.b_remove_sched)
+            for b in (self.b_install, self.b_run_sched, self.b_remove_sched):
+                b.setEnabled(CB.LIVE_ACTIVATION_APPROVED)
+            if not CB.LIVE_ACTIVATION_APPROVED:
+                self.al_sched.set("warn", "COO offline acceptance: scheduler changes locked")
             row.addStretch(); v.addLayout(row)
             self.sched_out = QPlainTextEdit(); self.sched_out.setObjectName("log"); self.sched_out.setReadOnly(True); self.sched_out.setMaximumHeight(220)
             v.addWidget(self.sched_out)
@@ -579,7 +609,7 @@ class Window(QMainWindow):
             self.s_lang = QComboBox(); self.s_lang.addItems(["English", "বাংলা"])
             self.s_tray = QCheckBox(t("set.tray")); self.s_tray.setChecked(self.ui.get("tray", True))
             self.s_notif = QCheckBox(t("set.toasts")); self.s_notif.setChecked(self.ui.get("notify", True))
-            self.s_startup = QCheckBox(t("set.startup")); self.s_startup.setChecked(self._startup_enabled())
+            self.s_startup = QCheckBox(t("set.startup")); self.s_startup.setChecked(self._startup_enabled()); self.s_startup.setEnabled(CB.LIVE_ACTIVATION_APPROVED)
             g.addWidget(QLabel(t("set.theme")), 0, 0); g.addWidget(self.s_theme, 0, 1)
             g.addWidget(QLabel(t("set.lang")), 1, 0); g.addWidget(self.s_lang, 1, 1)
             self.s_num = QComboBox(); self.s_num.addItems([t("set.numfmt.in"), t("set.numfmt.intl")])
@@ -595,7 +625,7 @@ class Window(QMainWindow):
             row = QHBoxLayout(); row.setSpacing(K.SP["md"])
             row.addWidget(button(t("b.backup"), "", self.backup_cfg)); row.addWidget(button(t("b.restore"), "", self.restore_cfg))
             row.addWidget(button(t("b.tour"), "", self.start_tour)); row.addStretch(); v.addLayout(row)
-            about = QLabel(f"NABIAD DATA BRIDGE v{APP_VERSION}\n{HERE}"); about.setObjectName("caption"); about.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(about)
+            about = QLabel(f"NABIAD COO DATA BRIDGE v{APP_VERSION}\n{HERE}"); about.setObjectName("caption"); about.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(about)
             v.addStretch()
             self.s_theme.setCurrentText({"dark": "Dark", "light": "Light", "system": "System"}.get(self.ui.get("theme", "dark"), "Dark"))
             self.s_lang.setCurrentIndex(1 if K.LANG == "bn" else 0)
@@ -660,7 +690,7 @@ class Window(QMainWindow):
         self.tray = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(QIcon(logo_pixmap(64)), self)
-            m = QMenu(); a = QAction("NABIAD DATA BRIDGE", self); a.triggered.connect(self.show_normal); m.addAction(a)
+            m = QMenu(); a = QAction("NABIAD COO DATA BRIDGE", self); a.triggered.connect(self.show_normal); m.addAction(a)
             q = QAction("Quit", self); q.triggered.connect(self.quit_app); m.addAction(q)
             self.tray.setContextMenu(m); self.tray.activated.connect(lambda r: self.show_normal() if r == QSystemTrayIcon.Trigger else None)
             self.tray.show()
@@ -696,20 +726,20 @@ class Window(QMainWindow):
                 e.ignore()
                 return
             if self.job and self.job.isRunning():
-                if QMessageBox.question(self, "NABIAD DATA BRIDGE", "A sync is running. Stop it after the current batch and close?") != QMessageBox.Yes:
+                if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", "A sync is running. Stop it after the current batch and close?") != QMessageBox.Yes:
                     e.ignore(); self._really_quit = False; return
                 self.job.request_stop(); self.job.wait(60000)
             e.accept(); QApplication.quit()
         else:
             e.ignore(); self.hide()
-            self.tray.showMessage("NABIAD DATA BRIDGE", "Still running in the tray.", QSystemTrayIcon.Information, 3000)
+            self.tray.showMessage("NABIAD COO DATA BRIDGE", "Still running in the tray.", QSystemTrayIcon.Information, 3000)
 
     def toast(self, text, kind="info"):
         self.toasts.show(text, kind)
 
     def notify(self, text):
         if self.tray and self.ui.get("notify", True) and not self.isActiveWindow():
-            self.tray.showMessage("NABIAD DATA BRIDGE", text, QSystemTrayIcon.Information, 6000)
+            self.tray.showMessage("NABIAD COO DATA BRIDGE", text, QSystemTrayIcon.Information, 6000)
 
     def _startup_enabled(self):
         if os.name != "nt":
@@ -722,6 +752,8 @@ class Window(QMainWindow):
             return False
 
     def set_startup(self, on):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: startup locked", "warn"); return
         if os.name != "nt":
             return
         import winreg
@@ -833,6 +865,8 @@ class Window(QMainWindow):
         self.run_bg(ns.port_open, cb, url)
 
     def save_login(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: credentials not accepted", "warn"); return
         cfg = self.cfg_now()
         if not (cfg["supabase_url"] and cfg["supabase_anon_key"] and self.f_email.text().strip()):
             self.al_conn.set("warn", t("al.no_login")); return
@@ -912,6 +946,8 @@ class Window(QMainWindow):
             self.start_job(["--backfill"], t("b.full"))
 
     def start_job(self, args, label):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: live sync locked", "warn"); return
         if self.job and self.job.isRunning():
             self.toast(t("al.busy"), "warn"); return
         if not ns.have_secret():
@@ -988,6 +1024,8 @@ class Window(QMainWindow):
 
     # ---------------------------------------------------------------- scheduler actions
     def install(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: scheduler locked", "warn"); return
         s, e = self.t_start.text().strip(), self.t_end.text().strip()
         try:
             for x in (s, e):
@@ -1046,6 +1084,8 @@ class Window(QMainWindow):
         self.run_bg(ns.query_schedule, cb)
 
     def run_sched_now(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: scheduler locked", "warn"); return
         def cb(res, err):
             ok, msg = res if res else (False, err)
             self.log("Scheduled job started." if ok else f"Could not start the scheduled job: {msg}", "SYNC" if ok else "ERROR")
@@ -1053,6 +1093,8 @@ class Window(QMainWindow):
         self.run_bg(ns.run_schedule_now, cb)
 
     def remove_sched(self):
+        if not CB.LIVE_ACTIVATION_APPROVED:
+            self.toast("COO offline acceptance: scheduler locked", "warn"); return
         def cb(res, err):
             self._sched_prefix = "Schedule removed." if res else "Nothing to remove."; self.toast(t("t.sched_rm"), "info"); self.sched_status()
         self.run_bg(ns.remove_schedule, cb)
@@ -1074,7 +1116,8 @@ class Window(QMainWindow):
         for b in (self.b_up_check, self.b_up_now, self.b_up_rb):
             row.addWidget(b)
         row.addStretch(); ug.addLayout(row, 6, 0, 1, 3)
-        self.s_autoupd = QCheckBox(t("up.auto")); self.s_autoupd.setChecked(self.ui.get("auto_update", True))
+        self.s_autoupd = QCheckBox(t("up.auto")); self.s_autoupd.setChecked(CB.UPDATER_APPROVED and self.ui.get("auto_update", False))
+        self.s_autoupd.setEnabled(CB.UPDATER_APPROVED)
         self.s_autoupd.toggled.connect(lambda b: (self.ui.update(auto_update=b), self._save_ui()))
         ug.addWidget(self.s_autoupd, 7, 0, 1, 3)
         note = QLabel(t("up.exe_note") if FROZEN else t("up.src_note")); note.setObjectName("caption"); note.setWordWrap(True); ug.addWidget(note, 8, 0, 1, 3)
@@ -1103,10 +1146,12 @@ class Window(QMainWindow):
             self.up_notes.setText(notes); self.up_notes.setVisible(bool(notes))
             if not self._up_prog:
                 self.up_status.setText(text if kind == "error" else "")
+            if not CB.UPDATER_APPROVED:
+                self.up_status.setText("COO updater locked until independent release approval")
             self.up_status.setVisible(bool(self.up_status.text()))
             busy = self.upd_busy or bool(self._up_prog)
-            self.b_up_check.setEnabled(not busy); self.b_up_now.setEnabled(bool(self.upd) and not busy)
-            self.b_up_rb.setVisible(not FROZEN); self.b_up_rb.setEnabled(not busy and U.has_backup(HERE))
+            self.b_up_check.setEnabled(CB.UPDATER_APPROVED and not busy); self.b_up_now.setEnabled(CB.UPDATER_APPROVED and bool(self.upd) and not busy)
+            self.b_up_rb.setVisible(not FROZEN); self.b_up_rb.setEnabled(CB.UPDATER_APPROVED and not busy and U.has_backup(HERE))
             if not FROZEN and U.has_backup(HERE):
                 self.b_up_rb.setToolTip(f"v{U.last_backup_version(HERE) or '?'}")
             self.al_update.set("info", t("up.ov", self.upd["version"]) if self.upd else "", self.p)
@@ -1116,13 +1161,15 @@ class Window(QMainWindow):
             pass
 
     def auto_check_updates(self):
-        if os.environ.get("NABIAD_BRIDGE_NO_NET") or not self.ui.get("auto_update", True):
+        if not CB.UPDATER_APPROVED or os.environ.get("NABIAD_BRIDGE_NO_NET") or not self.ui.get("auto_update", False):
             return
         if time.time() - float(self.ui.get("last_update_check", 0)) < UPDATE_EVERY_S:
             return
         self.check_updates(False)
 
     def check_updates(self, manual=True):
+        if not CB.UPDATER_APPROVED:
+            return
         if self.upd_busy or self._up_prog:
             return
         self.upd_busy = True; self.upd_msg = None; self.up_status.setText(""); self.render_update()
@@ -1167,6 +1214,8 @@ class Window(QMainWindow):
         return None
 
     def update_now(self):
+        if not CB.UPDATER_APPROVED:
+            return
         if not self.upd or self._up_prog:
             return
         why = self._update_blocker()
@@ -1174,7 +1223,7 @@ class Window(QMainWindow):
             self.toast(why, "warn"); return
         info = self.upd
         q = t("up.confirm_exe" if FROZEN else "up.confirm", APP_VERSION, info["version"])
-        if QMessageBox.question(self, "NABIAD DATA BRIDGE", q) != QMessageBox.Yes:
+        if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", q) != QMessageBox.Yes:
             return
         self._up_prog = (0, 0, ""); self.up_bar.setValue(0); self.up_bar.setVisible(True); self.up_status.setText(""); self.render_update()
         def progress(i, n, name):
@@ -1216,6 +1265,8 @@ class Window(QMainWindow):
         QTimer.singleShot(900, self.quit_app)
 
     def rollback_update(self):
+        if not CB.UPDATER_APPROVED:
+            return
         if self._up_prog or self.upd_busy:
             return
         ver = U.last_backup_version(HERE)
@@ -1224,7 +1275,7 @@ class Window(QMainWindow):
         why = self._update_blocker()
         if why:
             self.toast(why, "warn"); return
-        if QMessageBox.question(self, "NABIAD DATA BRIDGE", t("up.rb_confirm", ver)) != QMessageBox.Yes:
+        if QMessageBox.question(self, "NABIAD COO DATA BRIDGE", t("up.rb_confirm", ver)) != QMessageBox.Yes:
             return
         try:
             res = U.rollback(HERE)
@@ -1437,16 +1488,19 @@ def main():
     if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nabiad.DataBridge")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Nabiad.COODataBridge")
         except Exception:
             pass
+    if "--coo-offline-smoke" in sys.argv and sys.stderr is not None:
+        print("COO offline smoke: creating QApplication", file=sys.stderr, flush=True)
     app = QApplication(sys.argv)
-    app.setApplicationName("NABIAD DATA BRIDGE")
+    app.setApplicationName("NABIAD COO DATA BRIDGE")
     app.setQuitOnLastWindowClosed(False)
-    shot = "--shot" in sys.argv
+    offline_smoke = "--coo-offline-smoke" in sys.argv
+    shot = "--shot" in sys.argv or offline_smoke
     lock = None
     if not shot:  # one window only
-        lock = QLockFile(os.path.join(QStandardPaths.writableLocation(QStandardPaths.TempLocation), "nabiad_data_bridge.lock"))
+        lock = QLockFile(os.path.join(QStandardPaths.writableLocation(QStandardPaths.TempLocation), "nabiad_coo_data_bridge.lock"))
         lock.setStaleLockTime(0)
         locked = lock.tryLock(100)
         if not locked and "--after-update" in sys.argv:  # started by the old window of an update: wait until it has closed
@@ -1454,7 +1508,7 @@ def main():
             while not locked and time.time() < end:
                 time.sleep(0.4); locked = lock.tryLock(100)
         if not locked:
-            QMessageBox.information(None, "NABIAD DATA BRIDGE", "NABIAD DATA BRIDGE is already open (check the system tray).")
+            QMessageBox.information(None, "NABIAD COO DATA BRIDGE", "NABIAD COO DATA BRIDGE is already open (check the system tray).")
             sys.exit(0)
     def hook(et, ev, tb):
         text = "".join(traceback.format_exception(et, ev, tb)); log_error("Unhandled:\n" + text)
@@ -1462,12 +1516,41 @@ def main():
         if isinstance(w, Window):
             w.toast(t("t.err", f"{et.__name__}: {ev}"), "error")
     sys.excepthook = hook
+    if offline_smoke and sys.stderr is not None:
+        print("COO offline smoke: creating Window", file=sys.stderr, flush=True)
     w = Window(); w.show()
     if not shot:
         QTimer.singleShot(3000, ensure_shortcuts)
     if "--after-update" in sys.argv:
         QTimer.singleShot(1500, lambda: w.toast(t("up.after", APP_VERSION), "success"))
-    if shot:
+    if offline_smoke:
+        # Real packaged window, no fake data/toasts, no config/login/scheduler mutation.
+        out = sys.argv[sys.argv.index("--coo-offline-smoke") + 1]
+        w.ui["tour_done"] = True
+        w.resize(1600, 1000)
+        def offline_snap():
+            try:
+                if os.name == "nt":
+                    assert app.platformName() == "windows", "Native Windows platform required for readable evidence"
+                    families = QFontDatabase.families()
+                    font = QRawFont.fromFont(QFont("Segoe UI", 12))
+                    assert families and font.isValid() and all(font.supportsCharacter(ord(c)) for c in "ABCxyz012"), "Windows font rendering unavailable"
+                    if sys.stderr is not None:
+                        print(f"PASS native Windows font renderer: {font.familyName()}", file=sys.stderr, flush=True)
+                assert not CB.LIVE_ACTIVATION_APPROVED and not CB.UPDATER_APPROVED
+                assert not w.posting_timer.isActive()
+                for page, name in ((0, "overview"), (2, "connections"), (4, "scheduler"), (7, "settings")):
+                    w.go(page); app.processEvents()
+                    assert w.grab().save(f"{out}_{name}.png")
+                assert not w.b_up_check.isEnabled() and not w.s_autoupd.isEnabled()
+                assert not w.s_startup.isEnabled()
+                assert not any(b.isEnabled() for b in (w.b_install, w.b_run_sched, w.b_remove_sched))
+                app.exit(0)
+            except Exception:
+                log_error(traceback.format_exc())
+                app.exit(7)
+        QTimer.singleShot(500, offline_snap)
+    elif shot:
         out = sys.argv[sys.argv.index("--shot") + 1]
         w.ui["tour_done"] = True
         def snap():

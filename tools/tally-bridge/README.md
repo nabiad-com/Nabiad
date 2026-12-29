@@ -25,6 +25,10 @@ The mirror uses Tally standard export reports. Distribution Journal posting is a
 | `packaging/` | PyInstaller spec, Inno Setup script, icon generator, `make_manifest.py` + `update_notes.json` (release notes for the update list). |
 | `test_bridge.py`, `test_desktop.py`, `test_updater.py`, `mock_tally.py` | Tests (mock Tally and fake Supabase only; no real Tally or database is touched). |
 
+## COO controlled backfill
+
+See [CONTROLLED_BACKFILL.md](CONTROLLED_BACKFILL.md) for the separately gated local-XML planning and initial insert-only workflow; not the legacy recurring mirror. Live activation remains locked.
+
 ## Install
 
 **Installer (recommended).** GitHub → Actions → *Build NABIAD DATA BRIDGE (Windows)* → latest run → download
