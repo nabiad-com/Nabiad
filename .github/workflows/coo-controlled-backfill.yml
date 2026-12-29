@@ -37,6 +37,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/coo-bridge-stack"
           cd "$RUNNER_TEMP/coo-bridge-stack"
           supabase init
+          python3 - <<'PY'
+          import pathlib,re,tomllib
+          p=pathlib.Path('supabase/config.toml')
+          s=p.read_text()
+          m=re.search(r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)',s)
+          assert m
+          t=re.sub(r'(?m)^(enroll_enabled|verify_enabled)\s*=.*$',r'\1 = true',m.group())
+          s=s[:m.start()]+t+s[m.end():]
+          assert all(tomllib.loads(s)['auth']['mfa']['totp'][k] for k in ['enroll_enabled','verify_enabled'])
+          p.write_text(s)
+          PY
           if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/bridge-stack.log" 2>&1; then
             docker ps -a --format '{{.Names}} {{.Status}}'
             exit 1

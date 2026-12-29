@@ -62,18 +62,37 @@ def read(token,table,company=CO,key=None):
         result+=page
         if len(page)<200: return result
 def admin_mfa():
-    uid,email,pw=create_identity("coo-fixture-mapper")
-    sql(f"UPDATE public.profiles SET role='admin',active=true WHERE id='{uid}';")
-    aal1=login(email,pw)
-    enroll=success(call("POST","/auth/v1/factors",{"factor_type":"totp","friendly_name":"fixture"},token=aal1),"MFA enroll")
-    fid=enroll["id"]; secret=enroll["totp"]["secret"]
-    challenge=success(call("POST",f"/auth/v1/factors/{fid}/challenge",{},token=aal1),"MFA challenge")
-    padded=secret.upper()+"="*(-len(secret)%8)
-    digest=hmac.new(base64.b32decode(padded),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest()
-    off=digest[-1]&15
-    code=str((struct.unpack(">I",digest[off:off+4])[0]&0x7fffffff)%1000000).zfill(6)
-    verified=success(call("POST",f"/auth/v1/factors/{fid}/verify",{"challenge_id":challenge["id"],"code":code},token=aal1),"MFA verify")
-    return aal1,verified["access_token"]
+    # Reuse the already verified release owner and the same pinned Supabase JS
+    # Auth client as the release acceptance. Tokens stay in process memory:
+    # subprocess stdout is captured privately, never included in CI artifacts.
+    js=r"""const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs');
+const {createClient}=require('@supabase/supabase-js');
+const seed=JSON.parse(fs.readFileSync(process.env.REL_SEED,'utf8'));
+assert.match(process.env.API_URL,/^http:\/(localhost|127\.0\.0\.1):54321$/);
+assert.equal(seed.email,'owner@example.test');
+const c=createClient(process.env.API_URL,process.env.ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+const ok=(r,step)=>{if(r.error)throw Error(step+' '+(r.error.code||r.error.status||'failed'));return r.data};
+function totp(secret){let bits=0,v=0,b=[];for(const ch of secret.replace(/=/g,'').toUpperCase()){v=(v<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch);bits+=5;if(bits>=8){b.push((v>>>(bits-8))&255);bits-=8}}const x=Buffer.alloc(8);x.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=crypto.createHmac('sha1',Buffer.from(b)).update(x).digest();return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1e6).padStart(6,'0')}
+(async()=>{const a1=ok(await c.auth.signInWithPassword({email:seed.email,password:seed.password}),'owner login').session.access_token;
+const f=ok(await c.auth.mfa.enroll({factorType:'totp',friendlyName:'Disposable TOTP'}),'MFA enroll');
+if(Date.now()%30000>25000)await new Promise(r=>setTimeout(r,6000));
+ok(await c.auth.mfa.challengeAndVerify({factorId:f.id,code:totp(f.totp.secret)}),'MFA verify');
+const a2=ok(await c.auth.getSession(),'MFA session').session.access_token;
+assert.equal(JSON.parse(Buffer.from(a2.split('.')[1],'base64url')).aal,'aal2');
+process.stdout.write(JSON.stringify([a1,a2]));
+})().catch(e=>{console.error('Synthetic Auth step failed:',e.message);process.exitCode=1});
+"""
+    tmp=Path(os.environ["RUNNER_TEMP"])
+    env={**os.environ,"NODE_PATH":str(tmp/"bridge-node/node_modules"),"REL_SEED":str(tmp/"bridge-seed.json")}
+    proc=subprocess.run(["node","-e",js],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=60)
+    if proc.returncode:
+        # No captured response bodies or tokens may escape the harness.
+        print("SYNTHETIC_MFA_FAILURE",str(proc.stderr)[:200] if proc.stderr.startswith("Synthetic Auth step failed:") else "node failure",flush=True)
+        raise AssertionError("Synthetic owner MFA failed")
+    tokens=json.loads(proc.stdout)
+    assert len(tokens)==2 and all(isinstance(t,str) and len(t.split("."))==3 for t in tokens)
+    print("PASS real synthetic owner TOTP AAL2",flush=True)
+    return tokens
 def fixture_guard(url):
     u=urllib.parse.urlsplit(url)
     assert (u.scheme,u.netloc)==tuple(urllib.parse.urlsplit(api)[:2])
