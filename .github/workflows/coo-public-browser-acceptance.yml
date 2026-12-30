@@ -1,0 +1,85 @@
+name: COO public-browser acceptance (non-deploying)
+on:
+  push:
+    branches: [ai/coo-live-browser-acceptance]
+permissions:
+  contents: read
+jobs:
+  public-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare isolated Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/coo-browser/evidence"
+          cd "$RUNNER_TEMP/coo-browser"
+          npm install --no-audit --no-fund playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Public login and unauthenticated route smoke
+        run: |
+          cd "$RUNNER_TEMP/coo-browser"
+          cat > smoke.cjs <<'JS'
+          const { chromium } = require('playwright');
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const origin = 'https://coo.nabiad.com';
+          const allowed = new Set([origin, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
+          const evidence = [];
+          (async () => {
+            const browser = await chromium.launch({headless:true});
+            try {
+              for (const [mode,viewport,routes] of [
+                ['desktop',{width:1440,height:900},['','mfgdash','admin','dash','recon']],
+                ['mobile',{width:390,height:844},['','mfgdash']]
+              ]) {
+                const ctx = await browser.newContext({viewport,deviceScaleFactor:1,isMobile:mode==='mobile',hasTouch:mode==='mobile',serviceWorkers:'block'});
+                let blocked=0;
+                await ctx.route('**/*', route => {
+                  const req=route.request();
+                  if (!allowed.has(new URL(req.url()).origin) || !['GET','HEAD','OPTIONS'].includes(req.method())) { blocked++; return route.abort(); }
+                  return route.continue();
+                });
+                const page = await ctx.newPage();
+                for (const route of routes) {
+                  let errors=0;
+                  const err=()=>errors++;
+                  page.on('pageerror',err);
+                  const response=await page.goto(origin+'/?coo-acceptance=pr17-'+mode+'-'+(route||'login')+(route?'#/'+route:''),{waitUntil:'domcontentloaded',timeout:45000});
+                  assert(response && response.status()===200,'public HTTP status');
+                  assert((await response.text()).includes('6.252-coo.1-f2b5df6d93a8'),'release cache revision differs');
+                  await page.locator('#lf #em').waitFor({state:'visible',timeout:30000});
+                  assert(await page.locator('#lf #pw').isVisible(),'password input missing');
+                  assert(await page.locator('#lb').isEnabled(),'login button disabled');
+                  assert.equal(await page.locator('[data-demo]').count(),0,'demo access is rendered');
+                  assert.equal(await page.locator('#view').count(),0,'protected shell unexpectedly rendered');
+                  assert.equal(await page.locator('#em').inputValue(),'');
+                  assert.equal(await page.locator('#pw').inputValue(),'');
+                  await page.evaluate(()=>document.fonts.ready);
+                  const dimensions=await page.evaluate(()=>({w:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+                  assert(dimensions.scroll<=dimensions.w+2,'horizontal overflow');
+                  assert.equal(errors,0,'unhandled page errors');
+                  page.off('pageerror',err);
+                  const name=mode+'-'+(route||'login');
+                  await page.screenshot({path:'evidence/'+name+'.png',fullPage:true});
+                  evidence.push({case:name,status:'PASS',http:200,loginVisible:true,protectedShellAbsent:true,revision:'f2b5df6d93a8',width:dimensions.w,scrollWidth:dimensions.scroll});
+                  console.log('PASS '+name);
+                }
+                console.log('Requests prevented by read-only origin/method policy:',blocked);
+                await ctx.close();
+              }
+            } finally {
+              await browser.close();
+              fs.writeFileSync('evidence/public-browser-results.json',JSON.stringify(evidence,null,2));
+            }
+          })().catch(()=>{console.error('Public browser acceptance failed; no private page evidence exported.');process.exitCode=1});
+          JS
+          node smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-public-browser-evidence
+          path: ${{ runner.temp }}/coo-browser/evidence/
+          retention-days: 7
