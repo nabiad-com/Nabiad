@@ -42,7 +42,7 @@ def main():
         return result
     def catalog():
         q="""SELECT md5(pg_get_functiondef(to_regprocedure('public.is_tally_bridge()'))) ||
-        '|' || (SELECT proacl::text FROM pg_proc WHERE oid=to_regprocedure('public.is_tally_bridge()')) ||
+        '|' || (SELECT string_agg(format('%s:%s:%s:%s',grantor,grantee,privilege_type,is_grantable),',' ORDER BY grantor,grantee,privilege_type,is_grantable) FROM pg_proc CROSS JOIN LATERAL aclexplode(proacl) WHERE oid=to_regprocedure('public.is_tally_bridge()')) ||
         '|' || (SELECT s FROM pg_roles r CROSS JOIN LATERAL unnest(r.rolconfig) s WHERE r.rolname='authenticator' AND s LIKE 'pgrst.db_pre_request=%') ||
         '|' || (SELECT count(*)::text FROM pg_policies WHERE schemaname='public' AND tablename IN ('tally_ledgers','tally_vouchers','tally_sync_runs','tally_groups','tally_stock')) ||
         '|' || (SELECT count(*)::text FROM pg_indexes WHERE schemaname='public' AND tablename='tally_vouchers')"""
@@ -53,7 +53,13 @@ def main():
         migrate("coo_bridge_security_candidate.sql")
         if complete: migrate("coo_controlled_backfill_candidate.sql")
         migrate(rollback)
-        assert catalog()==baseline
+        restored=catalog()
+        if restored!=baseline:
+            labels=("function_definition_md5","effective_acl","pre_request","policy_count","index_count")
+            for field, before, after in zip(labels,baseline.split("|"),restored.split("|")):
+                if before!=after:
+                    print("SYNTHETIC_ROLLBACK_DIFFERENCE",field,"before="+before,"after="+after,flush=True)
+            raise AssertionError("rollback catalog mismatch")
         a.sql("DO $$ BEGIN IF to_regnamespace('coo_bridge_private') IS NOT NULL OR to_regclass('public.coo_backfill_receipts') IS NOT NULL THEN RAISE EXCEPTION 'Rollback left candidate schema'; END IF; END $$;")
         print("PASS exact catalog restored after "+("full locked release" if complete else "partial first migration"),flush=True)
     a.admin_mfa=lambda:(aal1,aal2)
