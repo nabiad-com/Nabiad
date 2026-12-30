@@ -1,0 +1,237 @@
+name: COO Bridge production reconciliation (non-deploying)
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: coo-bridge-reconcile-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  disposable-sync:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-bridge-release-reconciliation' && github.event.pull_request.base.sha == '7508a305a97ee4cd2bfbdc8e6aacd00057ab075a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7508a305a97ee4cd2bfbdc8e6aacd00057ab075a
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify pinned owner branch and prepare evidence
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          mkdir -p "$RUNNER_TEMP/bridge-evidence"
+          git -C candidate rev-parse HEAD > "$RUNNER_TEMP/bridge-evidence/candidate-sha.txt"
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.84.2
+      - name: Start disposable local Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-bridge-stack"
+          cd "$RUNNER_TEMP/coo-bridge-stack"
+          supabase init
+          python3 - <<'PY'
+          import pathlib,re,tomllib
+          p=pathlib.Path('supabase/config.toml')
+          s=p.read_text()
+          m=re.search(r'(?ms)^\[auth\.mfa\.totp\]\s*\n.*?(?=^\[|\Z)',s)
+          assert m
+          t=re.sub(r'(?m)^(enroll_enabled|verify_enabled)\s*=.*$',r'\1 = true',m.group())
+          s=s[:m.start()]+t+s[m.end():]
+          assert all(tomllib.loads(s)['auth']['mfa']['totp'][k] for k in ['enroll_enabled','verify_enabled'])
+          p.write_text(s)
+          PY
+          if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/bridge-stack.log" 2>&1; then
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/bridge-local.env"
+          chmod 600 "$RUNNER_TEMP/bridge-local.env"
+      - name: Prepare exact schema and synthetic users
+        working-directory: acceptance
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          [[ "${API_URL:-}" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          [[ "${DB_URL:-}" =~ ^postgresql://postgres:[^@]+@(127\.0\.0\.1|localhost):54322/postgres$ ]]
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          npm install --prefix "$RUNNER_TEMP/bridge-node" --no-audit --no-fund @supabase/supabase-js@2.49.4
+          export NODE_PATH="$RUNNER_TEMP/bridge-node/node_modules" REL_SEED="$RUNNER_TEMP/bridge-seed.json" REL_PROPOSAL="$RUNNER_TEMP/bridge-admin.sql"
+          python3 scripts/check-migrations.py
+          python3 tests/release/replay.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/replay.log"
+          sleep 5
+          node tests/release/seed.cjs 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/seed.log"
+          python3 tests/release/prepare.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/prepare.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$REL_PROPOSAL" -f database/coo_manufacturing_v1.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/proposals.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/release/safety.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/isolation.log"
+      - name: Real GoTrue JWT and PostgREST initial backfill
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          # Do not store env file, JWTs, stack log, raw XML, service key or data exports.
+          sleep 5
+          python3 tests/bridge-controlled/release_acceptance.py tools/tally-bridge 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/sync.log"
+      - name: Tear down local stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/coo-bridge-stack" ]; then
+            cd "$RUNNER_TEMP/coo-bridge-stack"; supabase stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/bridge-local.env" "$RUNNER_TEMP/bridge-stack.log" "$RUNNER_TEMP/bridge-seed.json" "$RUNNER_TEMP/bridge-admin.sql" "$RUNNER_TEMP/bridge-admin.sql.catalog.sql"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-bridge-reconciled-db-evidence
+          path: ${{ runner.temp }}/bridge-evidence/
+          retention-days: 14
+  windows-build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-bridge-release-reconciliation' && github.event.pull_request.base.sha == '7508a305a97ee4cd2bfbdc8e6aacd00057ab075a'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NABIAD_BRIDGE_NO_NET: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source and inspect release boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C candidate rev-parse HEAD) -ne '${{ github.event.pull_request.head.sha }}') { throw 'candidate SHA mismatch' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/bridge-package-evidence" -Force
+          git -C candidate rev-parse HEAD | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/candidate-sha.txt"
+          Push-Location candidate/tools/tally-bridge
+          git config core.autocrlf false
+          python packaging/make_manifest.py --check
+          if ($LASTEXITCODE) { throw 'manifest verification failed' }
+          python -m unittest -v test_coo_backfill test_coo_runtime_security test_coo_boundary 2>&1 | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/security.log"
+          if ($LASTEXITCODE) { throw 'security test failed' }
+          python ../../tests/bridge-security/runtime_regression.py 2>&1 | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/regression.log"
+          if ($LASTEXITCODE) { throw 'runtime regression failed' }
+          Pop-Location
+      - name: Install packaging tools
+        shell: pwsh
+        run: |
+          python -m pip install pyside6-essentials==6.8.3 pyinstaller==6.12.0
+          if ($LASTEXITCODE) { throw 'Dependency install failed' }
+      - name: Verify source GUI runtime before freezing
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:PYTHONFAULTHANDLER = '1'
+          Copy-Item config.example.json config.json
+          try {
+            python nabiad_bridge_app.pyw --coo-offline-smoke "$out/source" 2>&1 | Tee-Object "$out/source-runtime.log"
+            if ($LASTEXITCODE -ne 0) { throw "Source GUI smoke failed: $LASTEXITCODE" }
+            foreach ($name in @('overview','connections','scheduler','settings')) {
+              if ((Get-Item "$out/source_$name.png").Length -lt 1000) { throw "Missing source screenshot: $name" }
+            }
+          } finally { Remove-Item config.json -ErrorAction SilentlyContinue }
+      - name: Build Windows executable and installer (offline candidate)
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python packaging/make_icon.py
+          if ($LASTEXITCODE) { throw 'Icon build failed' }
+          python -m PyInstaller packaging/NabiadDataBridge.spec --noconfirm --distpath dist --workpath build
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          $exe = 'dist/NabiadDataBridge/NabiadDataBridge.exe'
+          if (!(Test-Path $exe)) { throw 'No exe created' }
+          pyi-archive_viewer -r -l $exe | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt"
+          if ($LASTEXITCODE -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_boundary') -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_backfill')) { throw 'Boundary/backfill module missing from archive' }
+          $archive = Get-Content "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Raw
+          if ($archive -notmatch '__future__') {
+            python -c "import zipfile; assert any(n.startswith('__future__.') for n in zipfile.ZipFile('dist/NabiadDataBridge/_internal/base_library.zip').namelist())"
+            if ($LASTEXITCODE) { throw 'Shiboken bootstrap dependency __future__ missing from package' }
+          }
+          Write-Host 'PASS Shiboken bootstrap dependency present in frozen distribution' 
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw 'Compiler install failed' } }
+          $v = (Select-String -Path nabiad_bridge_app.pyw -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$v" packaging/NabiadDataBridge.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup build failed' }
+          $setup = Get-ChildItem installer-out -Filter '*.exe'
+          if (@($setup).Count -ne 1) { throw 'Missing installer' }
+          Get-Item $exe, $setup.FullName | ForEach-Object { "$($_.Name) $($_.Length) bytes $((Get-FileHash $_.FullName -Algorithm SHA256).Hash)" } | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/SHA256SUMS.txt"
+          Write-Host 'PASS executable and installer compiled; binary withheld until approved release'
+      - name: Install and exercise actual packaged Windows runtime in disposable runner
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = "$env:RUNNER_TEMP/coo-isolated-installed"
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $setup = (Get-ChildItem installer-out -Filter '*.exe').FullName
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$dest`"",'/NOICONS') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Isolated install failed: $($p.ExitCode)" }
+          $exe = Join-Path $dest 'NabiadDataBridge.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          $installedHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $buildHash = (Get-FileHash 'dist/NabiadDataBridge/NabiadDataBridge.exe' -Algorithm SHA256).Hash
+          if ($installedHash -ne $buildHash) { throw 'Installed binary differs' }
+          Copy-Item config.example.json (Join-Path $dest 'config.json')
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:PYTHONFAULTHANDLER = '1'
+          function Invoke-Isolated([string[]]$Arguments, [int]$Expected) {
+            $label = $Arguments[0].TrimStart('-')
+            $p = Start-Process -FilePath $exe -WorkingDirectory $dest -ArgumentList $Arguments -PassThru -RedirectStandardOutput "$out/$label.stdout.log" -RedirectStandardError "$out/$label.stderr.log"
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "Runtime timeout: $label" }
+            $p.WaitForExit()
+            if ($p.ExitCode -ne $Expected) {
+              Get-Content "$out/$label.stdout.log","$out/$label.stderr.log" -ErrorAction SilentlyContinue | Write-Host
+              if (Test-Path "$dest/app_error_log.txt") { Copy-Item "$dest/app_error_log.txt" "$out/app_error_log.txt" }
+              "FAIL packaged $($Arguments[0]): exit $($p.ExitCode), expected $Expected" | Tee-Object -Append "$out/runtime.log"
+              try {
+                Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction Stop |
+                  Where-Object { $_.Message -match 'NabiadDataBridge' } |
+                  Format-List TimeCreated, Id, ProviderName, Message | Out-File "$out/windows-crash-events.txt"
+              } catch {
+                "Application event query: $($_.Exception.Message)" | Out-File "$out/windows-crash-events.txt"
+              }
+              throw "Unexpected runtime exit: $($p.ExitCode) expected $Expected"
+            }
+            "PASS packaged $($Arguments[0]) exited $Expected" | Tee-Object -Append "$out/runtime.log"
+          }
+          Invoke-Isolated @('--engine') 6
+          Invoke-Isolated @('--bridge','--config','missing.json','--upload') 6
+          $fixture = Join-Path $dest 'synthetic.xml'
+          '<ENVELOPE><SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY><VOUCHER><GUID>fixture-id</GUID><DATE>20260101</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><INVENTORYENTRIESIN.LIST><STOCKITEMNAME>Fixture Item</STOCKITEMNAME><ACTUALQTY>2 kg</ACTUALQTY></INVENTORYENTRIESIN.LIST></VOUCHER></ENVELOPE>' | Set-Content -LiteralPath $fixture -Encoding UTF8
+          $bf = @('--bridge','--coo-backfill','--xml',"`"$fixture`"",'--company','Fixture','--confirm-company','Fixture','--from','2026-01-01','--to','2026-01-01','--expected-count','1')
+          Invoke-Isolated $bf 0
+          $plan = Get-Content "$out/bridge.stdout.log" -Raw | ConvertFrom-Json
+          if ($plan.mode -ne 'offline' -or $plan.counts.inventory -ne 1) { throw 'Packaged offline inventory plan mismatch' }
+          Copy-Item "$out/bridge.stdout.log" "$out/backfill-offline-plan.json"
+          Invoke-Isolated ($bf+@('--apply')) 6
+          Remove-Item -LiteralPath $fixture
+          Invoke-Isolated @('--coo-offline-smoke',"`"$out/bridge`"") 0
+          foreach ($name in @('overview','connections','scheduler','settings')) {
+            $f = Get-Item "$out/bridge_$name.png"
+            if ($f.Length -lt 1000) { throw "Missing/empty screenshot: $name" }
+          }
+          if (Test-Path "$dest/bridge_secret.json") { throw 'Credential file created' }
+          if (Get-ScheduledTask -TaskName 'NabiadCOOBridgeNightly' -ErrorAction SilentlyContinue) { throw 'Scheduler task was created' }
+          "PASS actual installer binary identity, four genuine screenshots, no nightly scheduled task" | Tee-Object -Append "$out/runtime.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-bridge-reconciled-windows-evidence
+          path: ${{ runner.temp }}/bridge-package-evidence/
+          retention-days: 14

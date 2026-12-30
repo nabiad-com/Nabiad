@@ -1,0 +1,83 @@
+name: COO Historical initial backfill (non-deploying)
+on:
+  pull_request:
+    branches: [ai/coo-bridge-pr1-security-runtime]
+permissions:
+  contents: read
+concurrency:
+  group: coo-history-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  disposable-sync:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-bridge-historical-acceptance' && github.event.pull_request.base.sha == '6c9b4611e52b08363882d91c004776028a688a10'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7508a305a97ee4cd2bfbdc8e6aacd00057ab075a
+          path: acceptance
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify pinned owner branch and prepare evidence
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          mkdir -p "$RUNNER_TEMP/bridge-evidence"
+          git -C candidate rev-parse HEAD > "$RUNNER_TEMP/bridge-evidence/candidate-sha.txt"
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.84.2
+      - name: Start disposable local Supabase
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-bridge-stack"
+          cd "$RUNNER_TEMP/coo-bridge-stack"
+          supabase init
+          if ! supabase start -x realtime,imgproxy,studio,edge-runtime,logflare,vector,supavisor,postgres-meta > "$RUNNER_TEMP/bridge-stack.log" 2>&1; then
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/bridge-local.env"
+          chmod 600 "$RUNNER_TEMP/bridge-local.env"
+      - name: Prepare exact schema and synthetic users
+        working-directory: acceptance
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          [[ "${API_URL:-}" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          [[ "${DB_URL:-}" =~ ^postgresql://postgres:[^@]+@(127\.0\.0\.1|localhost):54322/postgres$ ]]
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          npm install --prefix "$RUNNER_TEMP/bridge-node" --no-audit --no-fund @supabase/supabase-js@2.49.4
+          export NODE_PATH="$RUNNER_TEMP/bridge-node/node_modules" REL_SEED="$RUNNER_TEMP/bridge-seed.json" REL_PROPOSAL="$RUNNER_TEMP/bridge-admin.sql"
+          python3 scripts/check-migrations.py
+          python3 tests/release/replay.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/replay.log"
+          sleep 5
+          node tests/release/seed.cjs 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/seed.log"
+          python3 tests/release/prepare.py 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/prepare.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$REL_PROPOSAL" -f database/coo_manufacturing_v1.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/proposals.log"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f tests/release/safety.sql 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/isolation.log"
+      - name: Real GoTrue JWT and PostgREST initial backfill
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/bridge-local.env"; set +a
+          # Do not store env file, JWTs, stack log, raw XML, service key or data exports.
+          sleep 5
+          python3 tests/bridge-history/batch.py tools/tally-bridge 2>&1 | tee "$RUNNER_TEMP/bridge-evidence/sync.log"
+      - name: Tear down local stack
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/coo-bridge-stack" ]; then
+            cd "$RUNNER_TEMP/coo-bridge-stack"; supabase stop --no-backup >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/bridge-local.env" "$RUNNER_TEMP/bridge-stack.log" "$RUNNER_TEMP/bridge-seed.json" "$RUNNER_TEMP/bridge-admin.sql" "$RUNNER_TEMP/bridge-admin.sql.catalog.sql"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coo-historical-backfill-evidence
+          path: ${{ runner.temp }}/bridge-evidence/
+          retention-days: 14
