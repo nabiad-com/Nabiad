@@ -165,12 +165,15 @@ jobs:
           if (!(Test-Path $iscc)) { throw 'Preinstalled trusted Inno Setup compiler unavailable; no unpinned installer fallback' }
           $issSig = Get-AuthenticodeSignature -FilePath $iscc
           if ($issSig.Status -ne 'Valid') { throw 'Compiler Authenticode verification failed' }
-          $compilerVersion = (Get-Item $iscc).VersionInfo.ProductVersion
-          if ($compilerVersion -notmatch '^6\.7\.1(?:\.|$)') { throw "Unexpected compiler version: $compilerVersion" }
-          [ordered]@{version=$compilerVersion;sha256=(Get-FileHash $iscc -Algorithm SHA256).Hash;signature=$issSig.Status.ToString()} | ConvertTo-Json | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/compiler.json"
+          $compilerResourceVersion = (Get-Item $iscc).VersionInfo.ProductVersion
+          $compilerHash = (Get-FileHash $iscc -Algorithm SHA256).Hash
           $v = (Select-String -Path nabiad_bridge_app.pyw -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
-          & $iscc "/DAppVersion=$v" packaging/NabiadDataBridge.iss
+          $compileLog = "$env:RUNNER_TEMP/bridge-package-evidence/inno-compile.log"
+          & $iscc "/DAppVersion=$v" packaging/NabiadDataBridge.iss 2>&1 | Tee-Object $compileLog
           if ($LASTEXITCODE) { throw 'Inno Setup build failed' }
+          $engineLine = @(Select-String -LiteralPath $compileLog -Pattern '^Compiler engine version: Inno Setup 6\.7\.1\s*$')
+          [ordered]@{resource_version=$compilerResourceVersion;engine_banner=@($engineLine | ForEach-Object {$_.Line});sha256=$compilerHash;signature=$issSig.Status.ToString()} | ConvertTo-Json | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/compiler.json"
+          if ($engineLine.Count -ne 1) { throw 'Exact signed Inno Setup compiler engine version not verified' }
           $setup = Get-ChildItem installer-out -Filter '*.exe'
           if (@($setup).Count -ne 1) { throw 'Missing installer' }
           Get-Item $exe, $setup.FullName | ForEach-Object { "$($_.Name) $($_.Length) bytes $((Get-FileHash $_.FullName -Algorithm SHA256).Hash)" } | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/SHA256SUMS.txt"
