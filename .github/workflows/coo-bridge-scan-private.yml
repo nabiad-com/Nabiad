@@ -1,0 +1,375 @@
+name: COO Bridge scan-verified private installer (non-deploying)
+on:
+  push:
+    branches: [ai/coo-bridge-scan-private]
+    paths: ['.github/workflows/coo-bridge-scan-private.yml']
+permissions:
+  contents: read
+jobs:
+  windows-build:
+    if: github.ref == 'refs/heads/ai/coo-bridge-scan-private'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      NABIAD_BRIDGE_NO_NET: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f2b5df6d93a87580352b24294fb6def4713232bc
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Verify source and inspect release boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C candidate rev-parse HEAD) -ne 'f2b5df6d93a87580352b24294fb6def4713232bc') { throw 'candidate SHA mismatch' }
+          if (git -C candidate status --porcelain) { throw 'Checkout not clean' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/bridge-package-evidence" -Force
+          git -C candidate rev-parse HEAD | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/candidate-sha.txt"
+          Push-Location candidate/tools/tally-bridge
+          git config core.autocrlf false
+          @'
+          import ast, json
+          from pathlib import Path
+          tree=ast.parse(Path("coo_boundary.py").read_text(encoding="utf-8"))
+          for name in ("LIVE_ACTIVATION_APPROVED","UPDATER_APPROVED"):
+              assignments=[n.value for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id==name for t in n.targets)]
+              assert len(assignments)==1 and isinstance(assignments[0],ast.Constant) and assignments[0].value is False, name
+          config=json.loads(Path("config.example.json").read_text())
+          assert config["companies"]==[] and config["supabase_anon_key"]=="PUBLISHABLE-KEY-ONLY"
+          assert not any(config[k] for k in ("distribution_posting_enabled","cashbank_posting_enabled","party_ledger_create_enabled"))
+          print("PASS static locked boundary and unregistered synthetic configuration")
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Static lock check failed' }
+          python packaging/make_manifest.py --check
+          if ($LASTEXITCODE) { throw 'manifest verification failed' }
+          python -m unittest -v test_coo_backfill test_coo_runtime_security test_coo_boundary 2>&1 | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/security.log"
+          if ($LASTEXITCODE) { throw 'security test failed' }
+          python ../../tests/bridge-security/runtime_regression.py 2>&1 | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/regression.log"
+          if ($LASTEXITCODE) { throw 'runtime regression failed' }
+          Pop-Location
+      - name: Verify exact dependency wheels and known advisories before installation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $wheel = "$env:RUNNER_TEMP/coo-wheelhouse"
+          $venv = "$env:RUNNER_TEMP/coo-build-venv"
+          New-Item -ItemType Directory $wheel
+          @'
+          altgraph==0.17.5
+          packaging==26.4
+          pefile==2023.2.7
+          pyinstaller==6.12.0
+          pyinstaller-hooks-contrib==2026.11
+          pyside6-essentials==6.8.3
+          pywin32-ctypes==0.2.3
+          setuptools==84.2.1
+          shiboken6==6.8.3
+          '@ | Set-Content "$out/dependencies.pins.txt" -Encoding ascii
+          python -m pip --isolated download --index-url https://pypi.org/simple --no-deps --only-binary=:all: --no-cache-dir -r "$out/dependencies.pins.txt" -d $wheel
+          if ($LASTEXITCODE) { throw 'Wheel download failed' }
+          @'
+          import email, hashlib, json, os, pathlib, re, time, urllib.request, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          out=root/"bridge-package-evidence"
+          wheel=root/"coo-wheelhouse"
+          norm=lambda s:re.sub(r"[-_.]+","-",s).lower()
+          pins=dict(x.strip().split("==") for x in (out/"dependencies.pins.txt").read_text().splitlines() if x.strip())
+          def request(url, payload=None):
+              req=urllib.request.Request(url, data=None if payload is None else json.dumps(payload).encode(), headers={"Content-Type":"application/json","User-Agent":"NABIAD-COO-security-review"})
+              for attempt in range(3):
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as response:
+                          return json.load(response)
+                  except Exception:
+                      if attempt==2: raise
+                      time.sleep(2**attempt)
+          found={}
+          for path in sorted(wheel.glob("*.whl")):
+              with zipfile.ZipFile(path) as z:
+                  metadata=[n for n in z.namelist() if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
+                  assert len(metadata)==1, (path.name, metadata)
+                  msg=email.message_from_bytes(z.read(metadata[0]))
+              name=norm(msg["Name"]); version=msg["Version"]
+              assert name in pins and version==pins[name] and name not in found, (name,version)
+              meta=request(f"https://pypi.org/pypi/{name}/{version}/json")
+              digest=hashlib.sha256(path.read_bytes()).hexdigest()
+              valid=[f for f in meta["urls"] if f["filename"]==path.name and not f.get("yanked") and f["digests"]["sha256"]==digest and f["url"].startswith("https://files.pythonhosted.org/")]
+              assert len(valid)==1, path.name
+              found[name]={"version":version,"filename":path.name,"sha256":digest}
+          assert set(found)==set(pins)
+          (out/"wheel-provenance.json").write_text(json.dumps(found,indent=2))
+          (out/"requirements.hashed.txt").write_text("\n".join(f"{name}=={found[name]['version']} --hash=sha256:{found[name]['sha256']}" for name in sorted(found))+"\n")
+          names=sorted(pins)
+          result=request("https://api.osv.dev/v1/querybatch", {"queries":[{"package":{"name":n,"ecosystem":"PyPI"},"version":pins[n]} for n in names]})
+          assert len(result["results"])==len(names)
+          findings={n:[v["id"] for v in row.get("vulns",[])] for n,row in zip(names,result["results"])}
+          (out/"osv-advisories.json").write_text(json.dumps(findings,indent=2))
+          count=sum(map(len,findings.values()))
+          print(f"Verified {len(found)} exact wheels against official PyPI release hashes; OSV advisory references={count}")
+          if count: raise SystemExit("HOLD: known advisory requires review; package not built")
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Dependency provenance or vulnerability gate failed' }
+          python -m venv $venv
+          if ($LASTEXITCODE) { throw 'Fresh venv failed' }
+          $py = "$venv/Scripts/python.exe"
+          & $py -m pip --isolated install --no-index --find-links $wheel --require-hashes --no-deps -r "$out/requirements.hashed.txt"
+          if ($LASTEXITCODE) { throw 'Hash-locked installation failed' }
+          & $py -m pip check
+          if ($LASTEXITCODE) { throw 'Dependency check failed' }
+          & $py -m pip list --format=json | Out-File "$out/installed-packages.json" -Encoding utf8
+          "$venv/Scripts" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify source GUI runtime before freezing
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:PYTHONFAULTHANDLER = '1'
+          Copy-Item config.example.json config.json
+          try {
+            python nabiad_bridge_app.pyw --coo-offline-smoke "$out/source" 2>&1 | Tee-Object "$out/source-runtime.log"
+            if ($LASTEXITCODE -ne 0) { throw "Source GUI smoke failed: $LASTEXITCODE" }
+            foreach ($name in @('overview','connections','scheduler','settings')) {
+              if ((Get-Item "$out/source_$name.png").Length -lt 1000) { throw "Missing source screenshot: $name" }
+            }
+          } finally { Remove-Item config.json -ErrorAction SilentlyContinue }
+      - name: Build Windows executable and installer (offline candidate)
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          (Get-Date).ToUniversalTime().ToString('o') | Set-Content "$env:RUNNER_TEMP/bridge-package-evidence/build-start-utc.txt"
+          if ((Test-Path build) -or (Test-Path dist) -or (Test-Path installer-out)) { throw 'Non-fresh output directory' }
+          python packaging/make_icon.py
+          if ($LASTEXITCODE) { throw 'Icon build failed' }
+          python -m PyInstaller packaging/NabiadDataBridge.spec --clean --noconfirm --distpath dist --workpath build
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          $exe = 'dist/NabiadDataBridge/NabiadDataBridge.exe'
+          if (!(Test-Path $exe)) { throw 'No exe created' }
+          pyi-archive_viewer -r -l $exe | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt"
+          if ($LASTEXITCODE -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_boundary') -or !(Select-String "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Pattern 'coo_backfill')) { throw 'Boundary/backfill module missing from archive' }
+          $archive = Get-Content "$env:RUNNER_TEMP/bridge-package-evidence/archive.txt" -Raw
+          if ($archive -notmatch '__future__') {
+            python -c "import zipfile; assert any(n.startswith('__future__.') for n in zipfile.ZipFile('dist/NabiadDataBridge/_internal/base_library.zip').namelist())"
+            if ($LASTEXITCODE) { throw 'Shiboken bootstrap dependency __future__ missing from package' }
+          }
+          Write-Host 'PASS Shiboken bootstrap dependency present in frozen distribution' 
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw 'Preinstalled trusted Inno Setup compiler unavailable; no unpinned installer fallback' }
+          $issSig = Get-AuthenticodeSignature -FilePath $iscc
+          if ($issSig.Status -ne 'Valid') { throw 'Compiler Authenticode verification failed' }
+          $compilerResourceVersion = (Get-Item $iscc).VersionInfo.ProductVersion
+          $compilerHash = (Get-FileHash $iscc -Algorithm SHA256).Hash
+          $v = (Select-String -Path nabiad_bridge_app.pyw -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          $compileLog = "$env:RUNNER_TEMP/bridge-package-evidence/inno-compile.log"
+          & $iscc "/DAppVersion=$v" packaging/NabiadDataBridge.iss 2>&1 | Tee-Object $compileLog
+          if ($LASTEXITCODE) { throw 'Inno Setup build failed' }
+          $engineLine = @(Select-String -LiteralPath $compileLog -Pattern '^Compiler engine version: Inno Setup 6\.7\.1\s*$')
+          [ordered]@{resource_version=$compilerResourceVersion;engine_banner=@($engineLine | ForEach-Object {$_.Line});sha256=$compilerHash;signature=$issSig.Status.ToString()} | ConvertTo-Json | Out-File "$env:RUNNER_TEMP/bridge-package-evidence/compiler.json"
+          if ($engineLine.Count -ne 1) { throw 'Exact signed Inno Setup compiler engine version not verified' }
+          $setup = Get-ChildItem installer-out -Filter '*.exe'
+          if (@($setup).Count -ne 1) { throw 'Missing installer' }
+          Get-Item $exe, $setup.FullName | ForEach-Object { "$($_.Name) $($_.Length) bytes $((Get-FileHash $_.FullName -Algorithm SHA256).Hash)" } | Tee-Object "$env:RUNNER_TEMP/bridge-package-evidence/SHA256SUMS.txt"
+          Write-Host 'PASS executable and installer compiled; evidence only; no binary artifact'
+      - name: Defender scan gate before any packaged executable is launched
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $report = [ordered]@{status='NOT_PASS'; antivirus_enabled=$false; signature_age_days=$null; detection_events=$null; file_identity_unchanged=$false}
+          try {
+            $status = Get-MpComputerStatus
+            $report.antivirus_enabled = [bool]($status.AMServiceEnabled -and $status.AntivirusEnabled)
+            if (!$report.antivirus_enabled) { throw 'Defender unavailable or inactive on hosted runner' }
+            $report.signature_age_days = $status.AntivirusSignatureAge
+            $report.signature_version = $status.AntivirusSignatureVersion
+            if ($null -eq $status.AntivirusSignatureAge -or $status.AntivirusSignatureAge -gt 3) { throw 'Defender signature freshness not established' }
+            $start = [datetime]::Parse((Get-Content "$out/build-start-utc.txt")).ToLocalTime()
+            $log = Get-WinEvent -ListLog 'Microsoft-Windows-Windows Defender/Operational'
+            if (!$log.IsEnabled) { throw 'Defender detection event log unavailable' }
+            $cmd = Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform" -Directory -ErrorAction SilentlyContinue |
+              Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName MpCmdRun.exe } | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (!$cmd) { $cmd = "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" }
+            if (!(Test-Path $cmd)) { throw 'Defender scanner executable unavailable' }
+            if ((Get-AuthenticodeSignature $cmd).Status -ne 'Valid') { throw 'Defender scanner signature invalid' }
+            $targets = @((Resolve-Path dist/NabiadDataBridge).Path, (Resolve-Path installer-out).Path)
+            $before = @{}
+            foreach ($target in $targets) {
+              foreach ($f in Get-ChildItem $target -Recurse -File) { $before[$f.FullName]=(Get-FileHash $f.FullName -Algorithm SHA256).Hash }
+            }
+            if ($before.Count -lt 10) { throw 'Incomplete package inventory' }
+            foreach ($target in $targets) {
+              & $cmd -Scan -ScanType 3 -File $target 2>&1 | Tee-Object -Append "$out/defender-scan.log"
+              if ($LASTEXITCODE) { throw "Defender custom scan failed: $LASTEXITCODE" }
+            }
+            $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116,1117,1118,1119;StartTime=$start} -ErrorAction SilentlyContinue)
+            $report.detection_events = $events.Count
+            $newThreats = @(Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $start })
+            $report.new_threats = $newThreats.Count
+            $after = @(foreach ($target in $targets) { Get-ChildItem $target -Recurse -File })
+            if ($after.Count -ne $before.Count) { throw 'Package inventory changed during scan' }
+            foreach ($f in $after) {
+              if (!$before.ContainsKey($f.FullName) -or (Get-FileHash $f.FullName -Algorithm SHA256).Hash -ne $before[$f.FullName]) { throw 'Package file changed during scan' }
+            }
+            $report.file_identity_unchanged = $true
+            if ($events.Count -ne 0 -or $newThreats.Count -ne 0) { throw 'Detection/remediation observed; do not launch candidate' }
+            $report.status = 'PASS_NO_DETECTIONS_OBSERVED'
+            $report.file_count = $before.Count
+          } catch { $report.reason=$_.Exception.Message; throw } finally {
+            $report | ConvertTo-Json | Out-File "$out/defender-verdict.json" -Encoding utf8
+          }
+      - name: Install and exercise actual packaged Windows runtime in disposable runner
+        working-directory: candidate/tools/tally-bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = "$env:RUNNER_TEMP/coo-isolated-installed"
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $setup = (Get-ChildItem installer-out -Filter '*.exe').FullName
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$dest`"",'/NOICONS') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Isolated install failed: $($p.ExitCode)" }
+          $exe = Join-Path $dest 'NabiadDataBridge.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          $installedHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $buildHash = (Get-FileHash 'dist/NabiadDataBridge/NabiadDataBridge.exe' -Algorithm SHA256).Hash
+          if ($installedHash -ne $buildHash) { throw 'Installed binary differs' }
+          Copy-Item config.example.json (Join-Path $dest 'config.json')
+          $env:QT_QPA_PLATFORM = 'windows'
+          $env:PYTHONFAULTHANDLER = '1'
+          function Invoke-Isolated([string[]]$Arguments, [int]$Expected) {
+            $label = $Arguments[0].TrimStart('-')
+            $p = Start-Process -FilePath $exe -WorkingDirectory $dest -ArgumentList $Arguments -PassThru -RedirectStandardOutput "$out/$label.stdout.log" -RedirectStandardError "$out/$label.stderr.log"
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "Runtime timeout: $label" }
+            $p.WaitForExit()
+            if ($p.ExitCode -ne $Expected) {
+              Get-Content "$out/$label.stdout.log","$out/$label.stderr.log" -ErrorAction SilentlyContinue | Write-Host
+              if (Test-Path "$dest/app_error_log.txt") { Copy-Item "$dest/app_error_log.txt" "$out/app_error_log.txt" }
+              "FAIL packaged $($Arguments[0]): exit $($p.ExitCode), expected $Expected" | Tee-Object -Append "$out/runtime.log"
+              try {
+                Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-5)} -ErrorAction Stop |
+                  Where-Object { $_.Message -match 'NabiadDataBridge' } |
+                  Format-List TimeCreated, Id, ProviderName, Message | Out-File "$out/windows-crash-events.txt"
+              } catch {
+                "Application event query: $($_.Exception.Message)" | Out-File "$out/windows-crash-events.txt"
+              }
+              throw "Unexpected runtime exit: $($p.ExitCode) expected $Expected"
+            }
+            "PASS packaged $($Arguments[0]) exited $Expected" | Tee-Object -Append "$out/runtime.log"
+          }
+          Invoke-Isolated @('--engine') 6
+          Invoke-Isolated @('--bridge','--config','missing.json','--upload') 6
+          $fixture = Join-Path $dest 'synthetic.xml'
+          '<ENVELOPE><SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY><VOUCHER><GUID>fixture-id</GUID><DATE>20260101</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><INVENTORYENTRIESIN.LIST><STOCKITEMNAME>Fixture Item</STOCKITEMNAME><ACTUALQTY>2 kg</ACTUALQTY></INVENTORYENTRIESIN.LIST></VOUCHER></ENVELOPE>' | Set-Content -LiteralPath $fixture -Encoding UTF8
+          $bf = @('--bridge','--coo-backfill','--xml',"`"$fixture`"",'--company','Fixture','--confirm-company','Fixture','--from','2026-01-01','--to','2026-01-01','--expected-count','1')
+          Invoke-Isolated $bf 0
+          $plan = Get-Content "$out/bridge.stdout.log" -Raw | ConvertFrom-Json
+          if ($plan.mode -ne 'offline' -or $plan.counts.inventory -ne 1) { throw 'Packaged offline inventory plan mismatch' }
+          Copy-Item "$out/bridge.stdout.log" "$out/backfill-offline-plan.json"
+          Invoke-Isolated ($bf+@('--apply')) 6
+          Remove-Item -LiteralPath $fixture
+          Invoke-Isolated @('--coo-offline-smoke',"`"$out/bridge`"") 0
+          foreach ($name in @('overview','connections','scheduler','settings')) {
+            $f = Get-Item "$out/bridge_$name.png"
+            if ($f.Length -lt 1000) { throw "Missing/empty screenshot: $name" }
+          }
+          if (Test-Path "$dest/bridge_secret.json") { throw 'Credential file created' }
+          if (Get-ScheduledTask -TaskName 'NabiadCOOBridgeNightly' -ErrorAction SilentlyContinue) { throw 'Scheduler task was created' }
+          "PASS actual installer binary identity, four genuine screenshots, no nightly scheduled task" | Tee-Object -Append "$out/runtime.log"
+      - name: Check post-runtime Defender state and retain exact tested installer privately
+        shell: pwsh
+        working-directory: candidate/tools/tally-bridge
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:RUNNER_TEMP/bridge-package-evidence"
+          $scan = Get-Content "$out/defender-verdict.json" -Raw | ConvertFrom-Json
+          if ($scan.status -ne 'PASS_NO_DETECTIONS_OBSERVED' -or !$scan.file_identity_unchanged -or $scan.detection_events -ne 0 -or $scan.new_threats -ne 0) { throw 'Pre-launch security gate missing' }
+          $runtime = Get-Content "$out/runtime.log" -Raw
+          if ($runtime -notmatch 'PASS actual installer binary identity' -or $runtime -match 'FAIL') { throw 'Runtime gate missing' }
+          $setup = (Resolve-Path 'installer-out/NabiadDataBridge-Setup-1.8.0.exe').Path
+          $app = (Resolve-Path 'dist/NabiadDataBridge/NabiadDataBridge.exe').Path
+          $sum = Get-Content "$out/SHA256SUMS.txt" -Raw
+          $setupHash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          $appHash = (Get-FileHash $app -Algorithm SHA256).Hash
+          if ($sum -notmatch "(?m)^NabiadDataBridge-Setup-1\.8\.0\.exe [0-9]+ bytes $setupHash\s*$" -or $sum -notmatch "(?m)^NabiadDataBridge\.exe [0-9]+ bytes $appHash\s*$") { throw 'Exact tested binary identity changed' }
+          $status = Get-MpComputerStatus
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or $null -eq $status.AntivirusSignatureAge -or $status.AntivirusSignatureAge -gt 3) { throw 'Defender not established after runtime' }
+          $start = [datetime]::Parse((Get-Content "$out/build-start-utc.txt")).ToLocalTime()
+          $log = Get-WinEvent -ListLog 'Microsoft-Windows-Windows Defender/Operational'
+          if (!$log.IsEnabled) { throw 'Defender event log unavailable after runtime' }
+          $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116,1117,1118,1119;StartTime=$start} -ErrorAction SilentlyContinue)
+          $threats = @(Get-MpThreatDetection | Where-Object { $_.InitialDetectionTime -ge $start })
+          if ($events.Count -ne 0 -or $threats.Count -ne 0) { throw 'Detection after runtime; no private package' }
+          $source = (Get-Content "$out/candidate-sha.txt" -Raw).Trim()
+          if ($source -ne 'f2b5df6d93a87580352b24294fb6def4713232bc') { throw 'Pinned source mismatch' }
+          [ordered]@{status='PASS_EXACT_TESTED_INSTALLER';source_sha=$source;run_id=$env:GITHUB_RUN_ID;setup_sha256=$setupHash;app_sha256=$appHash;post_runtime_detection_events=$events.Count;post_runtime_new_threats=$threats.Count;signature_age_days=$status.AntivirusSignatureAge;setup_authenticode=(Get-AuthenticodeSignature $setup).Status.ToString();live_sync='OFF';certificate_purchased=$false;distribution='encrypted_private_artifact_only'} | ConvertTo-Json | Set-Content "$out/private-delivery-verdict.json" -Encoding utf8
+          $stage = "$env:RUNNER_TEMP/coo-private-plain"
+          $enc = "$env:RUNNER_TEMP/coo-private-encrypted"
+          New-Item -ItemType Directory $stage,$enc | Out-Null
+          Copy-Item $setup "$stage/NabiadDataBridge-Setup-1.8.0.exe"
+          if ((Get-FileHash "$stage/NabiadDataBridge-Setup-1.8.0.exe" -Algorithm SHA256).Hash -ne $setupHash) { throw 'Private staging identity mismatch' }
+          Copy-Item $out "$stage/evidence" -Recurse
+          "$setupHash  NabiadDataBridge-Setup-1.8.0.exe" | Set-Content "$stage/SHA256SUMS.txt" -Encoding ascii
+          @(
+            'NABIAD COO Bridge v1.8.0 - scan-verified private offline installer'
+            "Source SHA: $source"
+            "Windows isolated run: $env:GITHUB_RUN_ID"
+            "Installer SHA256: $setupHash"
+            "Packaged application SHA256: $appHash"
+            'Antivirus: no detections in this hosted scan or recorded runtime checks. Not a universal clean verdict, not a Microsoft submission final determination.'
+            'Unsigned by publisher: do not bypass Smart App Control, Defender or other policy. Stop if blocked or detected.'
+            'No original NABIAD/Tally, credentials, company registration, scheduling, automatic updates, upload, posting, backfill apply or live sync. Offline installation only.'
+          ) | Set-Content "$stage/RELEASE-NOTE.txt" -Encoding utf8
+          $zip = "$env:RUNNER_TEMP/NABIAD-COO-Bridge-Private.zip"
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[System.IO.Compression.CompressionLevel]::Optimal,$false)
+          $plain = [IO.File]::ReadAllBytes($zip)
+          $key = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+          $nonce = [Security.Cryptography.RandomNumberGenerator]::GetBytes(12)
+          $cipher = [byte[]]::new($plain.Length)
+          $tag = [byte[]]::new(16)
+          $aad = [Text.Encoding]::UTF8.GetBytes('coo-bridge-scan-private-v1.8.0:f2b5df6d93a87580352b24294fb6def4713232bc')
+          $aes = [Security.Cryptography.AesGcm]::new($key,16)
+          $rsa = [Security.Cryptography.RSA]::Create()
+          try {
+            $aes.Encrypt($nonce,$plain,$cipher,$tag,$aad)
+            $params = [Security.Cryptography.RSAParameters]::new()
+            $params.Modulus = [Convert]::FromBase64String('v+lJ/5xKaa4J5bQvYP0237z7OK/IxqNrYgz0OuQvysQQ8atSeTx3YAbMvN/Nn15nl4B0vUE6USzQuDJiqeUsmsiT4sb/ni+Ox1xh75AWIha8Fr8o51hm23xAT2GcjtW2gYNV04CFpoM6sap7SIplPhz/gu4fPXKaWRv0hf3nZ+A/vMXaPM74E3eSsyz/tbtRB+fHVcx4vkGW9qlUzl/DOT8TcTh2EhLdB2gROK3L3lwQFGwTqfNZ9TskdLQrvxtuEmLaekt7UCqzGKS0lkDm2IDdl0AbKmpYLr+p5FKtHgekNuSkd0EHWj5fN1p2QoxgzErvG+2Qm95BBdq3Z8zUPKKtgPfufy/H7A8NWeFyhNU9n7GAyzrT9cpTZRW5/++PF/x870D1z/ev1WQo6nLJ4RPGkUmUvciWcfZBixD7AMFsXl9X5/T1oTttH9hLtC81DkKg6WPBjqfBkSqsfKXsy+Ce08i/tmgIUINyiL65VaZ6wKUIwDQvDPyu5Hvgif7n')
+            $params.Exponent = [Convert]::FromBase64String('AQAB')
+            $rsa.ImportParameters($params)
+            $wrapped = $rsa.Encrypt($key,[Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+            $stream = [IO.File]::OpenWrite("$enc/installer.aesgcm")
+            try {
+              $stream.Write($nonce,0,$nonce.Length)
+              $stream.Write($cipher,0,$cipher.Length)
+              $stream.Write($tag,0,$tag.Length)
+            } finally { $stream.Dispose() }
+            [IO.File]::WriteAllBytes("$enc/key.rsa",$wrapped)
+            if ($wrapped.Length -ne 384) { throw 'RSA envelope size incorrect' }
+          } finally {
+            $aes.Dispose()
+            $rsa.Dispose()
+            [Array]::Clear($key,0,$key.Length)
+            [Array]::Clear($plain,0,$plain.Length)
+          }
+          if (@(Get-ChildItem $enc -File).Count -ne 2) { throw 'Unexpected encrypted artifact contents' }
+          Write-Host 'PASS private encrypted package of exact scanned and executed installer; no plaintext binary uploaded'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coo-bridge-private-scan-encrypted
+          path: ${{ runner.temp }}/coo-private-encrypted/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: coo-bridge-private-scan-evidence
+          path: ${{ runner.temp }}/bridge-package-evidence/
+          retention-days: 7
+          if-no-files-found: warn
