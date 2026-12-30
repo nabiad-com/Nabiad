@@ -6,7 +6,7 @@ BEGIN;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='60s';
 LOCK TABLE public.tally_bridge_users IN ACCESS EXCLUSIVE MODE;
-DO $
+DO $$
 DECLARE t text; n bigint; conf text;
 BEGIN
  IF to_regnamespace('coo_bridge_private') IS NULL OR to_regprocedure('public.coo_bridge_request_guard()') IS NULL

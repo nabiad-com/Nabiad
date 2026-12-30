@@ -32,7 +32,14 @@ def main():
     # Exact rollback test before a live operator or any new records. First
     # exercise partial migration, then complete zero-row schema and rollback.
     def migrate(name, check=True):
-        return subprocess.run(["psql",os.environ["DB_URL"],"-X","-q","-v","ON_ERROR_STOP=1","-f",str(a.ROOT/"database"/name)],check=check,capture_output=True,text=True)
+        result=subprocess.run(["psql",os.environ["DB_URL"],"-X","-q","-v","ON_ERROR_STOP=1","-f",str(a.ROOT/"database"/name)],capture_output=True,text=True)
+        if check and result.returncode:
+            print("SYNTHETIC_MIGRATION_FAILURE",name,flush=True)
+            for line in result.stderr.splitlines():
+                if "ERROR:" in line or "DETAIL:" in line or "HINT:" in line:
+                    print(line[:300],flush=True)
+            raise AssertionError("isolated migration failed")
+        return result
     def catalog():
         q="""SELECT md5(pg_get_functiondef(to_regprocedure('public.is_tally_bridge()'))) ||
         '|' || (SELECT proacl::text FROM pg_proc WHERE oid=to_regprocedure('public.is_tally_bridge()')) ||
@@ -47,7 +54,7 @@ def main():
         if complete: migrate("coo_controlled_backfill_candidate.sql")
         migrate(rollback)
         assert catalog()==baseline
-        a.sql("DO $ BEGIN IF to_regnamespace('coo_bridge_private') IS NOT NULL OR to_regclass('public.coo_backfill_receipts') IS NOT NULL THEN RAISE EXCEPTION 'Rollback left candidate schema'; END IF; END $;")
+        a.sql("DO $$ BEGIN IF to_regnamespace('coo_bridge_private') IS NOT NULL OR to_regclass('public.coo_backfill_receipts') IS NOT NULL THEN RAISE EXCEPTION 'Rollback left candidate schema'; END IF; END $$;")
         print("PASS exact catalog restored after "+("full locked release" if complete else "partial first migration"),flush=True)
     a.admin_mfa=lambda:(aal1,aal2)
     a.run()
@@ -56,7 +63,7 @@ def main():
     assert a.success(a.post_rpc(aal2,"coo_mfg_snapshot",{}),"AAL2 manufacturing access")["can_write"] is True
     reject=migrate(rollback,check=False)
     assert reject.returncode!=0 and "Rollback refused" in reject.stderr
-    a.sql("DO $ BEGIN IF (SELECT count(*) FROM public.coo_backfill_receipts)<>839 THEN RAISE EXCEPTION 'Rollback changed accepted receipts'; END IF; END $;")
+    a.sql("DO $$ BEGIN IF (SELECT count(*) FROM public.coo_backfill_receipts)<>839 THEN RAISE EXCEPTION 'Rollback changed accepted receipts'; END IF; END $$;")
     print("PASS rollback refuses registered operators and accepted data",flush=True)
     print("PASS existing protected Auth/Admin/Manufacturing access remains compatible",flush=True)
 
