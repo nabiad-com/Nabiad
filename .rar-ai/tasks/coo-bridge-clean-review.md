@@ -1,0 +1,6 @@
+# COO-BRIDGE-CLEAN-01 — isolated rebuild and security review
+
+- Owner: ChatGPT (nabiad-com connector); owner approval 2026-12-31 Dhaka; coordination issue #18. Base: f2b5df6d93a87580352b24294fb6def4713232bc. Dedicated branch: ai/coo-bridge-clean-review; no checkout in existing workspaces.
+- Scope: new non-deploying hosted Windows CI workflow and this task only. Read exact released source; fixed tool versions, wheel digests verified against PyPI over TLS, known dependency advisories checked with OSV. No distribution of binaries even on pass. No source modifications, production secrets, Tally access, registration, scheduler, updater, live synchronization, merge/deploy, or security settings changes. Prior installer is not executed or transferred.
+- Gates: exact clean checkout, manifest and locked boundary, source unit and GUI smoke, dependency integrity/advisory review, packaging and pre-execution scan, packaged isolated runtime with synthetic fixture/screenshots only if scan and dependency gates pass. Scanner unavailable/detection/error => runtime blocked; no assertion of malware-free or Microsoft final verdict.
+- State: active. Exact workflow head and results must be independently checked; only sanitized logs, hashes, screenshot evidence. Prior Windows build run 52754386981 is historic not today's acceptance.
