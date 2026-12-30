@@ -92,8 +92,8 @@ jobs:
           found={}
           for path in sorted(wheel.glob("*.whl")):
               with zipfile.ZipFile(path) as z:
-                  metadata=[n for n in z.namelist() if n.endswith(".dist-info/METADATA")]
-                  assert len(metadata)==1
+                  metadata=[n for n in z.namelist() if n.count("/")==1 and n.endswith(".dist-info/METADATA")]
+                  assert len(metadata)==1, (path.name, metadata)
                   msg=email.message_from_bytes(z.read(metadata[0]))
               name=norm(msg["Name"]); version=msg["Version"]
               assert name in pins and version==pins[name] and name not in found, (name,version)
