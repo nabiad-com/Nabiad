@@ -1,3 +1,9 @@
+# COO security candidate checkpoint — 2027-01-01
+
+- Current verified main baseline at candidate preparation: f2b5df6d93a87580352b24294fb6def4713232bc; approved public repository nabiad-com/Nabiad and dedicated COO only.
+- New task: [COO security and universal CI](tasks/coo-security-universal-ci.md), branch ai/coo-security-universal-ci. Candidate only; disposable acceptance must be checked on the PR. No production migration, deployment, merge, required-ruleset change or activation authorized.
+- 5 BoM and 2 Amount Difference remain HOLD; 10 ledger naming cases review-ready, accounts signoff pending. Live Sync OFF. Original Tally and Original NABIAD must not be accessed or modified. Historical sections below are not current authority.
+
 # COO current checkpoint — 2026-12-07
 
 - Repository: nabiad-com/Nabiad (private), main; observed source baseline 60e0e08f8923160abd233bad7052c0324ff24e9f, source version 6.252-coo.1.
