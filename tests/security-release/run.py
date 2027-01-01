@@ -149,13 +149,28 @@ def check_matrix(aal1, aal2):
     negative_pair(other_token,"staff explicit cash deny")
     a.sql(f"UPDATE public.profiles SET module_access=NULL, active=false WHERE id='{stranger[0]}'")
     negative_pair(other_token,"inactive staff")
-    a.sql(f"UPDATE public.profiles SET active=true WHERE id='{stranger[0]}'; UPDATE auth.users SET banned_until=now()+interval '1 day' WHERE id='{stranger[0]}'")
+    # Deactivation itself revokes sessions. Start a fresh signed session for
+    # each independent ban/expiration check; never treat a missing row as proof
+    # that its expiry field was tested.
+    a.sql(f"UPDATE public.profiles SET active=true WHERE id='{stranger[0]}'")
+    other_token=login(stranger)
+    sid_other=session(other_token)
+    assert scalar(f"SELECT count(*) FROM auth.sessions WHERE id='{sid_other}' AND user_id='{stranger[0]}'")=="1"
+    a.sql(f"UPDATE auth.users SET banned_until=now()+interval '1 day' WHERE id='{stranger[0]}'")
+    assert scalar(f"SELECT (banned_until>now())::text FROM auth.users WHERE id='{stranger[0]}'")=="true"
     negative_pair(other_token,"banned staff")
-    a.sql(f"UPDATE auth.users SET banned_until=NULL WHERE id='{stranger[0]}'; UPDATE auth.sessions SET not_after=now()-interval '1 minute' WHERE id='{session(other_token)}'")
+    a.sql(f"UPDATE auth.users SET banned_until=NULL WHERE id='{stranger[0]}'")
+    other_token=login(stranger)
+    sid_other=session(other_token)
+    a.sql(f"UPDATE auth.sessions SET not_after=now()-interval '1 minute' WHERE id='{sid_other}'")
+    assert scalar(f"SELECT (not_after<now())::text FROM auth.sessions WHERE id='{sid_other}'")=="true"
     negative_pair(other_token,"expired staff session")
-    a.sql(f"UPDATE auth.sessions SET not_after=NULL WHERE id='{session(other_token)}'")
+    a.sql(f"UPDATE auth.sessions SET not_after=NULL WHERE id='{sid_other}'")
+    assert a.success(rpc(other_token,"my_role",{}),"restored synthetic session")=="staff"
     a.revoke_session_fixture(other_token)
+    assert scalar(f"SELECT count(*) FROM auth.sessions WHERE id='{sid_other}'")=="0"
     negative_pair(other_token,"revoked staff session")
+    revoked_token=other_token
     # Privileged DB AAL mismatch while the actual JWT is still AAL2.
     sid = session(aal2)
     a.sql(f"UPDATE auth.sessions SET aal='aal1' WHERE id='{sid}'")
@@ -192,22 +207,23 @@ def check_matrix(aal1, aal2):
     negative_pair(staff_token,"staff prior AAL1 after factor enrollment",dayrow["updated_at"],import_version)
     dayrow=positive(staff_aal2,"cashbook_write",book_payload(dayrow["updated_at"]),"staff verified AAL2")
     assert float(dayrow["total_receipt"])==32
-    a.sql(f"DELETE FROM auth.mfa_factors WHERE id='{factor}'")
-    # Staff without an enrolled factor retain documented password access; test
-    # privileged factor removal separately, where AAL2 is mandatory.
     before=snapshot()
     for token,label in [(staff_aal2,"staff"),(aal2,"admin")]:
         for table,field in [("cashbook_days",{"remarks":"forbidden direct write"}),
                             ("cash_tally_vouchers",{"amount":99})]:
             result=a.call("PATCH",f"/rest/v1/{table}?date=eq.{day}",field,token=token)
             assert result[0] in (401,403), f"direct DML {label}/{table}: HTTP {result[0]}"
+            delete=a.call("DELETE",f"/rest/v1/{table}?date=eq.{day}",token=token)
+            assert delete[0] in (401,403), f"direct DELETE {label}/{table}: HTTP {delete[0]}"
     assert snapshot()==before
     # RLS: live signed staff session can read own fixture; sales cannot read imported rows;
     # revoked existing JWT cannot expose imported rows (empty or explicit denial).
     assert len(a.success(a.call("GET",f"/rest/v1/cash_tally_vouchers?ref=eq.{ref}",token=aal2),"admin fixture read"))==1
-    for token,label in [(sales_token,"sales"),(None,"anonymous")]:
+    for token,label in [(sales_token,"sales"),(None,"anonymous"),(revoked_token,"revoked staff")]:
         result=a.call("GET",f"/rest/v1/cash_tally_vouchers?ref=eq.{ref}",token=token)
         assert result[0] in (401,403) or (result[0]==200 and result[1]==[]), label
+    # Staff without an enrolled factor retain documented password access;
+    # privileged factor removal is tested against the admin instead.
     ownerid=ident(claims(aal2)["sub"])
     a.sql(f"DELETE FROM auth.mfa_factors WHERE user_id='{ownerid}'")
     negative_pair(aal2,"admin verified factor removed",dayrow["updated_at"],import_version)
