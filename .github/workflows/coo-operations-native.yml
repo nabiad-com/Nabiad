@@ -1,0 +1,42 @@
+name: COO native operations focused acceptance
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/receivable-aging.js'
+      - 'src/manufacturing.js'
+      - 'tests/operations/**'
+      - '.github/workflows/coo-operations-native.yml'
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ai/coo-operations-native'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Source and focused calculation checks
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/coo-operations-evidence" "$RUNNER_TEMP/coo-operations-browser"
+          node --check src/manufacturing.js
+          node tests/operations/aging.cjs | tee "$RUNNER_TEMP/coo-operations-evidence/unit.log"
+          bash scripts/build-pages.sh
+          cp -r _site/. "$RUNNER_TEMP/coo-operations-browser/"
+      - name: Install browser test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/coo-operations-node" --no-audit --no-fund playwright@1.51.1
+          "$RUNNER_TEMP/coo-operations-node/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Native shell synthetic browser test
+        run: |
+          set -euo pipefail
+          NODE_PATH="$RUNNER_TEMP/coo-operations-node/node_modules" COO_BROWSER_ROOT="$RUNNER_TEMP/coo-operations-browser" COO_BROWSER_ARTIFACTS="$RUNNER_TEMP/coo-operations-evidence" node tests/operations/browser.cjs | tee "$RUNNER_TEMP/coo-operations-evidence/browser.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: coo-native-operations-synthetic-evidence
+          path: ${{ runner.temp }}/coo-operations-evidence/
+          retention-days: 14

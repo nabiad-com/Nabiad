@@ -218,9 +218,21 @@
   }
   function costing(v){
     header(v,label("Production Costing","উৎপাদন ব্যয়"));
-    v.insertAdjacentHTML("beforeend",'<div class="card"><h3>Actual batch cost</h3><p class="mut">Wastage value is included in material cost, not charged twice. Unit cost uses actual good output.</p><div class="mf-filter"><input class="in" id="mf-cost-search" aria-label="Search order" placeholder="Search order…"><select class="in" id="mf-cost-filter" aria-label="Filter status"><option value="">All statuses</option><option>Completed</option><option>In progress</option><option>Released</option><option>Draft</option></select></div><div id="mf-cost-results"></div></div>');
-    const draw=()=>{const q=$("#mf-cost-search",v).value.toLowerCase(), f=$("#mf-cost-filter",v).value, orders=db.orders.filter(o=>(!f||o.status===f)&&(!q||[o.id,o.bom,name("lines",orderLine(o))].join(" ").toLowerCase().includes(q)));$("#mf-cost-results",v).innerHTML=table(["Order","Line","Material","Waste included","Labor","Overhead","Total cost","Good output","Unit cost"],orders.map(o=>{const c=costs(o);return [val(o,"id"),esc(name("lines",orderLine(o))),amt(c.material),amt(c.waste),amt(c.labor),amt(c.overhead),"<b>"+amt(c.total)+"</b>",qty(o.actual,get("boms",o.bom)?.uom),c.unit===null?"Pending output":amt(c.unit)];}));};
-    $("#mf-cost-search",v).oninput=draw;$("#mf-cost-filter",v).onchange=draw;draw();
+    const options=(rows,all)=>'<option value="">'+all+'</option>'+rows.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join("");
+    v.insertAdjacentHTML("beforeend",'<div class="card"><h3>Actual batch cost</h3><p class="mut">Wastage value is included in material cost, not charged twice. Unit cost uses actual good output.</p><div class="mf-filter"><input class="in" id="mf-cost-search" aria-label="Search order" placeholder="Search order…"><select class="in" id="mf-cost-filter" aria-label="Filter status"><option value="">All statuses</option><option>Completed</option><option>In progress</option><option>Released</option><option>Draft</option></select><select class="in" id="mf-cost-factory" aria-label="Factory">'+options(db.factories,"All factories")+'</select><select class="in" id="mf-cost-line" aria-label="Production line">'+options(db.lines,"All lines")+'</select><label>From <input class="in" type="date" id="mf-cost-from"></label><label>To <input class="in" type="date" id="mf-cost-to"></label></div><p class="rd" id="mf-cost-error" role="alert"></p><p id="mf-cost-total"></p><div id="mf-cost-results"></div></div>');
+    const draw=()=>{
+      const getField=k=>$("#mf-cost-"+k,v).value;
+      const q=getField("search").toLowerCase(), f=getField("filter"), factory=getField("factory"), line=getField("line"), from=getField("from"), to=getField("to");
+      const result=$("#mf-cost-results",v),total=$("#mf-cost-total",v),error=$("#mf-cost-error",v);
+      if(from&&to&&from>to){error.textContent="Choose a valid date range.";result.replaceChildren();total.textContent="";return;}
+      error.textContent="";
+      const orders=db.orders.filter(o=>{const l=orderLine(o);return (!f||o.status===f)&&(!factory||get("lines",l)?.factory===factory)&&(!line||l===line)&&(!from||o.date>=from)&&(!to||o.date<=to)&&(!q||[o.id,o.bom,name("lines",l)].join(" ").toLowerCase().includes(q));});
+      total.textContent="Selected orders: "+orders.length+" · Total authoritative cost: "+amt(sumCost(orders));
+      result.innerHTML=table(["Order","Line","Material","Waste included","Labor","Overhead","Total cost","Good output","Unit cost"],orders.map(o=>{const c=costs(o);return [val(o,"id"),esc(name("lines",orderLine(o))),amt(c.material),amt(c.waste),amt(c.labor),amt(c.overhead),"<b>"+amt(c.total)+"</b>",qty(o.actual,get("boms",o.bom)?.uom),c.unit===null?"Pending output":amt(c.unit)];}));
+    };
+    $("#mf-cost-search",v).oninput=draw;
+    for(const k of ["filter","factory","line","from","to"])$("#mf-cost-"+k,v).onchange=draw;
+    draw();
   }
   const views={mfgdash:v=>dashboard(v),mfgfact:v=>list(v,"factories"),mfglines:v=>list(v,"lines"),mfgcoil:v=>dashboard(v,"Mosquito Coil"),mfgpowder:v=>dashboard(v,"Washing Powder"),mfgraw:v=>list(v,"materials"),mfgwh:v=>list(v,"warehouses"),mfgbom:v=>list(v,"boms"),mfgorders:v=>list(v,"orders"),mfgconsume:v=>list(v,"consumption"),mfgwaste:v=>list(v,"wastage"),mfgcost:costing};
   async function loadView(key,v) {
